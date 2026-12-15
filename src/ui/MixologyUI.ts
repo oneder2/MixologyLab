@@ -78,7 +78,6 @@ export class MixologyUI {
   private readonly posterCache = new Map<PosterTheme, PosterOutput>();
   private readonly posterInflight = new Map<PosterTheme, Promise<PosterOutput>>();
   private toastTimer?: number;
-  private revealTimer?: number;
   private renderer?: MixologyRenderer3D;
 
   // Interactive Shake state (Long-Press + Gyroscope)
@@ -126,7 +125,7 @@ export class MixologyUI {
     });
     this.renderer.syncFromSnapshot(this.engine.getSnapshot());
     this.renderer.setDrinkVisible(this.isSharedArrival, false);
-    this.renderer.resetCamera();
+    this.renderer.resetCamera(true);
   }
 
   private renderShell(): void {
@@ -435,16 +434,17 @@ export class MixologyUI {
     };
     window.addEventListener('pointerdown', unlockOnce, { passive: true });
 
-    // Long-press handlers for Shake button + pause auto-advance/rotation when visitor composes a shot
+    // Long-press handlers for Shake button + pause rotation when visitor composes a shot
+    const pauseFraming = () => {
+      if (this.view !== 'reveal') return;
+      this.setRevealRotateState(false);
+      this.root.querySelector('#vf-status-pill')!.textContent = '取景微调中 · 满意后点击拍下此刻';
+    };
+    const canvas = this.root.querySelector('#canvas-container')!;
+    canvas.addEventListener('wheel', pauseFraming, { passive:true });
+    canvas.addEventListener('pointerdown', pauseFraming);
     this.root.addEventListener('pointerdown', (event) => {
       const targetEl = event.target as HTMLElement | null;
-      if (this.view === 'reveal' && targetEl?.closest('#canvas-container')) {
-        window.clearTimeout(this.revealTimer);
-        this.setRevealRotateState(false);
-        const status = this.root.querySelector('#vf-status-pill');
-        if (status) status.textContent = '取景微调中 · 满意后点击拍下此刻';
-        return;
-      }
       const btn = targetEl?.closest<HTMLButtonElement>('#shake-hold-btn');
       if (btn) {
         event.preventDefault();
@@ -472,7 +472,6 @@ export class MixologyUI {
         this.renderer?.setDrinkVisible(true, true);
         this.goToView('studio');
       } else if (button.hasAttribute('data-taste')) {
-        window.clearTimeout(this.revealTimer);
         this.root.querySelector<HTMLDialogElement>('#taste-dialog')!.showModal();
       } else if (button.id === 'brand-home') {
         this.returnToStartBar();
@@ -504,7 +503,13 @@ export class MixologyUI {
       } else if (button.id === 'shared-poster-btn') {
         void this.startGrandReveal(true);
       } else if (button.id === 'reveal-shoot-btn') {
-        void this.shootCustomPhotoAndOpenDelivery();
+        if (!button.disabled) {
+          button.disabled = true;
+          void this.shootCustomPhotoAndOpenDelivery().catch(() => {
+            this.renderer?.setPosterOpen(false);
+            this.toast('拍摄未完成，请再试一次');
+          }).finally(() => { button.disabled = false; });
+        }
       } else if (button.id === 'reveal-open-delivery-btn') {
         this.finishRevealToDelivery();
       } else if (button.id === 'reveal-rotate-toggle') {
@@ -532,13 +537,15 @@ export class MixologyUI {
       } else if (button.id === 'step-next-btn') {
         this.handleNextStepOrReveal();
       } else if (button.dataset.glass) {
+        if (button.classList.contains('active')) return;
         this.engine.setGlassType(button.dataset.glass);
         this.sound.playGlassSlide();
       } else if (button.dataset.pattern) {
+        if (button.classList.contains('active')) return;
         this.engine.setGlassPattern(button.dataset.pattern as GlassPattern);
         this.sound.playIceClink();
       } else if (button.dataset.ice) {
-        this.engine.setIceType(button.dataset.ice);
+        if (!button.classList.contains('active')) this.engine.setIceType(button.dataset.ice);
       } else if (button.id === 'fan-temper-btn') {
         const level = this.engine.temperIce(0.34);
         this.sound.playFanWhoosh();
@@ -636,7 +643,6 @@ export class MixologyUI {
 
   private returnToStartBar(): void {
     this.stopGyroscope();
-    window.clearTimeout(this.revealTimer);
     this.renderer?.setRevealMode(false);
     if (!this.isSharedArrival) {
       this.renderer?.setDrinkVisible(false, false);
@@ -812,19 +818,12 @@ export class MixologyUI {
 
     this.populateRevealMeta(analysis, '拖动构图 · 缩放取景');
     this.renderer?.setDrinkVisible(true, false);
-    this.renderer?.setRevealMode(true, true);
-    this.setRevealRotateState(true);
+    const rotate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.renderer?.setRevealMode(true, rotate);
+    this.setRevealRotateState(rotate);
     this.sound.playGrandReveal();
     this.goToView('reveal');
 
-    await posterPromise;
-    window.clearTimeout(this.revealTimer);
-    // Gentle showcase pause; cancelled immediately if visitor drags/zooms to frame their own shot
-    this.revealTimer = window.setTimeout(() => {
-      if (this.view === 'reveal') {
-        this.finishRevealToDelivery();
-      }
-    }, 6200);
   }
 
   /**
@@ -832,9 +831,10 @@ export class MixologyUI {
    */
   private async shootCustomPhotoAndOpenDelivery(): Promise<void> {
     if (!this.lastAnalysis || !this.renderer) return;
-    window.clearTimeout(this.revealTimer);
 
     // Tactile rangefinder shutter sound + brief crisp white flash
+    this.setRevealRotateState(false);
+    this.renderer.setPosterOpen(true);
     this.sound.playCameraShutter();
     const flash = this.root.querySelector<HTMLElement>('#camera-flash');
     if (flash) {
@@ -849,13 +849,11 @@ export class MixologyUI {
     this.lastDecodedSnapshot = await PosterGenerator.decodeImage(this.lastSnapshot);
     await this.refreshPosterImage();
 
-    this.renderer.setRevealMode(false);
     this.goToView('delivery');
     this.toast('已采用你拍摄的视角生成画报');
   }
 
   private openPhotoStudioMode(autoRotate: boolean): void {
-    window.clearTimeout(this.revealTimer);
     if (this.lastAnalysis) {
       this.populateRevealMeta(
         this.lastAnalysis,
@@ -876,8 +874,6 @@ export class MixologyUI {
   }
 
   private finishRevealToDelivery(): void {
-    window.clearTimeout(this.revealTimer);
-    this.renderer?.setRevealMode(false);
     this.goToView('delivery');
   }
 
@@ -1124,7 +1120,7 @@ export class MixologyUI {
       startViewTransition?: (cb: () => void) => { ready?: Promise<void>; finished: Promise<void> };
     };
 
-    if (typeof doc.startViewTransition === 'function' && nextView !== 'delivery') {
+    if (typeof doc.startViewTransition === 'function' && nextView === 'start' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const t = doc.startViewTransition(updateDom);
       t.ready?.catch(() => undefined);
       t.finished.catch(() => undefined).finally(() => {
@@ -1140,6 +1136,7 @@ export class MixologyUI {
     this.view = nextView;
     this.renderer?.setPosterOpen(nextView === 'delivery');
     this.root.dataset.view = nextView;
+    this.root.querySelector<HTMLElement>('.topbar')!.inert = nextView === 'delivery' || nextView === 'reveal';
 
     const stepDots = this.root.querySelector<HTMLElement>('#step-dots')!;
     const hudPill = this.root.querySelector<HTMLElement>('#studio-hud-pill')!;
@@ -1153,7 +1150,11 @@ export class MixologyUI {
       this.renderer?.setDrinkVisible(this.isSharedArrival, false);
       this.renderer?.resetCamera();
     } else if (nextView === 'studio') {
-      this.renderer?.resetCamera();
+      const close = this.renderer?.isCloseUpZoom ?? false;
+      zoomBtn.classList.toggle('active',close);
+      zoomBtn.setAttribute('aria-pressed',String(close));
+      this.root.querySelector('#zoom-txt')!.textContent = close ? '全景' : '特写';
+      this.root.querySelector('#zoom-icon')!.innerHTML = close ? ICONS.zoomOut : ICONS.zoomIn;
     }
 
     this.update(this.engine.getSnapshot());
@@ -1170,10 +1171,7 @@ export class MixologyUI {
       this.renderer?.triggerPourEffect(ing.color, ml, target, ing.sparkle);
       this.sound.playPour(ing.sparkle, ml);
     }
-    if (event === 'GLASS_CHANGED') this.renderer?.rebuildGlass(snapshot.glassType, true);
-    if (event === 'GLASS_PATTERN_CHANGED') this.renderer?.applyGlassPattern(snapshot.glassPattern);
     if (event === 'ICE_CHANGED') this.renderer?.rebuildIce(snapshot.iceType, Boolean(payload?.animateDrop));
-    if (event === 'GARNISH_CHANGED') this.renderer?.rebuildGarnishes(snapshot.garnishes);
     if (event === 'VESSEL_MODE_CHANGED') {
       this.shakeProgress = 0;
       this.renderer?.setVesselMode(snapshot.vesselMode);
@@ -1202,10 +1200,7 @@ export class MixologyUI {
       }
     }
     if (event === 'PRESET_APPLIED') {
-      this.renderer?.rebuildGlass(snapshot.glassType, false);
-      this.renderer?.applyGlassPattern(snapshot.glassPattern);
-      this.renderer?.rebuildIce(snapshot.iceType, false);
-      this.renderer?.rebuildGarnishes(snapshot.garnishes);
+      this.renderer?.setRevealMode(false);
     }
 
     this.renderer?.syncFromSnapshot(snapshot);

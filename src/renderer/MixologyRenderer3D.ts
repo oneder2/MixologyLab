@@ -1,3 +1,5 @@
+import { OrbitFraming, studioDistance } from './OrbitFraming';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
 import { liquidHeight } from './liquidHeight';
 import { RenderBudget } from './RenderBudget';
@@ -441,6 +443,7 @@ export class MixologyRenderer3D {
   private readonly iceUniforms: {
     uLiquidTint: { value: THREE.Color };
     uHasLiquid: { value: number };
+    uSurfaceY: { value: number };
     uTemper: { value: number };
     uTime: { value: number };
   };
@@ -469,6 +472,13 @@ export class MixologyRenderer3D {
 
   private drinkVisible = false;
   private closeUpZoom = false;
+  private readonly framing: OrbitFraming;
+  private readonly motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+  private wideDistance?: number;
+  private studioRadius?: number;
+  private liftAge = 1;
+  private lastDragTime = 0;
+  private readonly pointers = new Set<number>();
   private vesselMode: VesselMode = 'glass';
   private glassTargetX = 0;
   private glassCurrentX = 5.5;
@@ -519,7 +529,7 @@ export class MixologyRenderer3D {
 
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
-  private readonly onPointerUpBound: () => void;
+  private readonly onPointerUpBound: (e: PointerEvent) => void;
 
   constructor(private readonly mount: HTMLElement, private readonly registry: MixologyRegistry) {
     this.activeGlassSpec = this.registry.getGlassware('rocks');
@@ -537,7 +547,10 @@ export class MixologyRenderer3D {
     mount.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    this.framing = new OrbitFraming(this.camera.position, this.controls.target);
+    this.controls.enableDamping = !this.motionPreference.matches;
+    this.controls.addEventListener('start', () => this.framing.takeControl());
+    this.controls.addEventListener('change', () => this.updateCameraViewOffset());
     this.controls.dampingFactor = 0.065;
     this.controls.enablePan = false;
     this.controls.minDistance = 3.8;
@@ -565,6 +578,7 @@ export class MixologyRenderer3D {
     this.iceUniforms = {
       uLiquidTint: { value: new THREE.Color(0xffd27d) },
       uHasLiquid: { value: 0 },
+      uSurfaceY: { value: 0 },
       uTemper: { value: 0 },
       uTime: { value: 0 }
     };
@@ -624,8 +638,8 @@ export class MixologyRenderer3D {
 
     this.onPointerDownBound = (e) => this.handlePointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
-    this.onPointerUpBound = () => this.handlePointerUp();
-    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    this.onPointerUpBound = (e) => this.handlePointerUp(e);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound, true);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('pointercancel', this.onPointerUpBound);
@@ -653,7 +667,7 @@ export class MixologyRenderer3D {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
-    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound, true);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('pointercancel', this.onPointerUpBound);
@@ -670,8 +684,10 @@ export class MixologyRenderer3D {
   }
 
   toggleCloseUpZoom(): boolean {
+    const distance = this.framing.destinationDistance;
+    if (!this.closeUpZoom) this.wideDistance = distance;
     this.closeUpZoom = !this.closeUpZoom;
-    this.resetCamera();
+    this.frameDrink(this.closeUpZoom ? Math.max(3.2, distance*.68) : this.wideDistance);
     return this.closeUpZoom;
   }
 
@@ -687,37 +703,31 @@ export class MixologyRenderer3D {
     return (spec.liquidBottomY + spec.liquidMaxHeight * 0.5) * DRINK_RIG_SCALE;
   }
 
-  /**
-   * Keeps OrbitControls.target locked onto the EXACT center of the glass body so orbiting
-   * feels natural and centered, while shifting the optical frustum upward above the mobile bottom dock!
-   */
   private updateCameraViewOffset(): void {
     const width = Math.max(1, this.mount.clientWidth);
     const height = Math.max(1, this.mount.clientHeight);
-    const isPortrait = width / height < 0.85;
-
-    if (!this.drinkVisible) {
+    // Near the rim, leave room for the top toolbar without changing the user's zoom.
+    const near = 1-THREE.MathUtils.smoothstep(this.controls.getDistance(),3.8,6.1);
+    const shift = this.framing.shift*(width/height < .85 ? 1-.62*near : 1);
+    if (shift > .0001) {
+      this.camera.setViewOffset(width,height,0,height*shift,width,height);
+    } else {
       this.camera.clearViewOffset();
       this.camera.updateProjectionMatrix();
-      return;
     }
+  }
 
-    let shiftFrac = 0;
-    if (this.revealMode) {
-      shiftFrac = isPortrait ? 0.068 : 0.025;
-    } else {
-      shiftFrac = isPortrait ? (this.closeUpZoom ? 0.115 : 0.135) : 0.055;
-    }
-
-    if (shiftFrac > 0.001) {
-      this.camera.setViewOffset(width, height, 0, Math.round(height * shiftFrac), width, height);
-    } else {
-      this.camera.clearViewOffset();
-    }
-    this.camera.updateProjectionMatrix();
+  private frameDrink(distance?: number, seconds = .38): void {
+    const portrait = this.camera.aspect < .85;
+    const shift = this.revealMode ? (portrait ? .068 : .025)
+      : portrait ? (this.closeUpZoom ? .115 : .135) : .055;
+    const y = this.vesselMode === 'shaker' ? 1.55*DRINK_RIG_SCALE : this.getGlassBodyCenterY();
+    this.framing.move({ y, z:0, shift, distance }, this.motionPreference.matches ? 0 : seconds);
+    this.updateCameraViewOffset();
   }
 
   setDrinkVisible(visible: boolean, slideIn = false): void {
+    const entering = visible && !this.drinkVisible;
     this.drinkVisible = visible;
     if (!visible) {
       this.cocktailGroup.visible = false;
@@ -728,8 +738,16 @@ export class MixologyRenderer3D {
       return;
     }
     this.cocktailGroup.visible = true;
-    if (slideIn) {
-      this.glassCurrentX = 5.8;
+    if (entering || slideIn) {
+      this.controls.maxDistance = 12.8;
+      this.closeUpZoom = false;
+      this.wideDistance = this.studioRadius = undefined;
+      this.glassSpinVel = 0;
+      this.cocktailGroup.rotation.y = 0;
+      this.frameDrink(studioDistance(this.camera.aspect < .85, this.activeGlassSpec.id === 'rocks'), .5);
+    }
+    if (slideIn && !this.motionPreference.matches) {
+      this.glassCurrentX = 2.4;
       this.glassTargetX = 0;
     } else {
       this.glassCurrentX = this.vesselMode === 'glass' ? 0 : -6.2;
@@ -740,8 +758,10 @@ export class MixologyRenderer3D {
   }
 
   setVesselMode(mode: VesselMode): void {
+    const changed = this.vesselMode !== mode;
     this.vesselMode = mode;
     if (!this.drinkVisible) return;
+    if (changed) this.frameDrink(this.framing.destinationDistance);
     if (mode === 'shaker') {
       this.glassTargetX = -6.2;
       this.shakerGroup.visible = true;
@@ -761,7 +781,7 @@ export class MixologyRenderer3D {
 
   triggerShakerPourBack(color: string, ml: number): void {
     this.shakingActive = false;
-    this.vesselMode = 'glass';
+    this.setVesselMode('glass');
     this.cocktailGroup.visible = true;
     this.glassTargetX = 0;
     this.shakerGroup.visible = true;
@@ -781,53 +801,39 @@ export class MixologyRenderer3D {
   }
 
   setRevealMode(enabled: boolean, autoRotate = true): void {
+    this.setAutoRotate(enabled && autoRotate);
+    if (this.revealMode === enabled) return;
     this.revealMode = enabled;
-    if (this.revealSparkles) this.revealSparkles.visible = enabled;
+    if (this.revealSparkles) this.revealSparkles.visible = enabled && !this.motionPreference.matches;
     if (this.revealLight) this.revealLight.intensity = enabled ? 6.5 : 0;
+    this.controls.autoRotateSpeed = enabled ? 1.05 : .85;
+    this.controls.minDistance = enabled ? 2.6 : Math.min(3.2,this.controls.getDistance());
+    this.controls.maxDistance = 12.8;
+    // An angle chosen behind the glass in the viewfinder must remain reachable on return.
+    const outside = Math.abs(this.controls.getAzimuthalAngle()) > Math.PI*.4;
+    this.controls.maxAzimuthAngle = enabled || outside ? Infinity : Math.PI*.4;
+    this.controls.minAzimuthAngle = -this.controls.maxAzimuthAngle;
     if (enabled) {
-      this.controls.minAzimuthAngle = -Infinity;
-      this.controls.maxAzimuthAngle = Infinity;
-      this.controls.minDistance = 2.6;
-      this.controls.maxDistance = 9.5;
-      this.controls.autoRotate = autoRotate;
-      this.controls.autoRotateSpeed = 1.45;
-      const spec = this.activeGlassSpec;
-      const centerY = this.getGlassBodyCenterY();
-      const isPortrait = this.camera.aspect < 0.85;
-      const dist = (spec.id === 'rocks' ? 5.1 : 5.75) * (isPortrait ? 1.24 : 1.02);
-      this.camera.position.set(dist * 0.34, centerY + 0.56, dist * 0.94);
-      this.controls.target.set(0, centerY, 0);
-      this.updateCameraViewOffset();
-      this.controls.update();
-    } else {
-      this.controls.minAzimuthAngle = -Math.PI * 0.4;
-      this.controls.maxAzimuthAngle = Math.PI * 0.4;
-      this.controls.minDistance = 3.2;
-      this.controls.maxDistance = 9.5;
-      this.controls.autoRotate = false;
-      this.controls.autoRotateSpeed = 0.85;
-      this.resetCamera();
+      this.studioRadius = this.framing.destinationDistance;
+      this.frameDrink(Math.max(3.2, this.studioRadius*.88), .48);
+    } else if (this.drinkVisible) {
+      this.frameDrink(this.studioRadius);
     }
   }
 
-  resetCamera(): void {
-    const isPortrait = this.camera.aspect < 0.85;
+  resetCamera(initial = false): void {
+    const portrait = this.camera.aspect < .85;
     if (!this.drinkVisible) {
-      this.camera.clearViewOffset();
-      this.camera.position.set(0, isPortrait ? 2.15 : 2.05, isPortrait ? 8.2 : 6.6);
-      this.controls.target.set(0, isPortrait ? 1.65 : 1.82, -2.1);
-      this.camera.updateProjectionMatrix();
-      this.controls.update();
-      return;
+      this.controls.maxDistance = 12.8;
+      this.controls.minDistance = 3.2;
+      this.controls.maxAzimuthAngle = Math.PI*.4;
+      this.controls.minAzimuthAngle = -Math.PI*.4;
+      this.controls.target.set(0,portrait ? 1.65 : 1.82,-2.1);
+      this.camera.position.set(0,portrait ? 2.15 : 2.05,portrait ? 8.2 : 6.6);
+      this.framing.move({y:this.controls.target.y,z:-2.1,shift:0},0);
+    } else if (initial) {
+      this.frameDrink(studioDistance(portrait,this.activeGlassSpec.id === 'rocks'),0);
     }
-
-    const spec = this.activeGlassSpec;
-    const bodyCenterY = this.getGlassBodyCenterY();
-    const zoomMul = this.closeUpZoom ? 0.68 : 1.0;
-    const baseDist = spec.id === 'rocks' ? 6.1 : 6.7;
-    const dist = baseDist * (isPortrait ? 1.24 : 1.04) * zoomMul;
-    this.camera.position.set(0.24, bodyCenterY + (isPortrait ? 0.68 : 0.62) * zoomMul, dist);
-    this.controls.target.set(0, bodyCenterY, 0);
     this.updateCameraViewOffset();
     this.controls.update();
   }
@@ -1033,7 +1039,7 @@ export class MixologyRenderer3D {
     this.scratchTopColor.copy(this.startTopColor).lerp(this.targetTopColor, t);
     this.scratchBottomColor.copy(this.startBottomColor).lerp(this.targetBottomColor, t);
 
-    this.iceUniforms.uHasLiquid.value = Math.min(1, fillRatio * 1.6);
+    this.iceUniforms.uHasLiquid.value = fillRatio > 0 ? 1 : 0;
     this.iceUniforms.uLiquidTint.value.copy(this.scratchTopColor).lerp(blended, 0.45);
 
     if (this.liquidSurfaceMesh) {
@@ -1298,7 +1304,7 @@ export class MixologyRenderer3D {
           float wallMask = smoothstep(0.12, 0.72, vRadial);
 
           // Resting gentle organic meniscus & convection wisp (0.015), amplified cleanly during fluid flow (+0.042)
-          float plume = fbm * (0.015 + uPropagation * 0.042);
+          float plume = fbm * (0.003 + uPropagation * 0.054);
           float phase = vHeight * 10.5 - uTime * 8.5;
           float swirlWave = (vLocalPos.x * cos(phase) + vLocalPos.z * sin(phase)) * (0.13 * uSwirlEnergy + 0.04 * uPropagation);
           float h = clamp(vHeight + plume + swirlWave, 0.005, 0.995);
@@ -1462,21 +1468,12 @@ export class MixologyRenderer3D {
     this.foamMesh.renderOrder = 4;
     this.cocktailGroup.add(this.foamMesh);
 
-    if (animateSlide && this.drinkVisible && this.vesselMode === 'glass') {
-      this.glassCurrentX = 4.8;
-      this.glassTargetX = 0;
-    }
     if (this.drinkVisible) {
-      if (this.revealMode) {
-        this.setRevealMode(true, this.controls.autoRotate);
-      } else {
-        this.resetCamera();
-      }
+      if (animateSlide && !this.motionPreference.matches) this.liftAge = 0;
+      this.frameDrink(this.framing.destinationDistance);
     }
-
     this.rebuildIce(this.activeIceType, false);
     this.repositionActiveGarnishes();
-    if (this.drinkVisible) this.resetCamera();
   }
 
   applyGlassPattern(pattern: GlassPattern): void {
@@ -1590,6 +1587,7 @@ export class MixologyRenderer3D {
   }
 
   rebuildIce(type: string, animateDrop = true): void {
+    animateDrop = animateDrop && !this.motionPreference.matches;
     this.activeIceType = type;
     this.cocktailGroup.remove(this.iceGroup);
     disposeObject3D(this.iceGroup);
@@ -1612,8 +1610,10 @@ export class MixologyRenderer3D {
         varying vec3 vNormal;
         varying vec3 vViewPosition;
         varying vec3 vLocalPos;
+        varying float vWorldY;
         void main() {
           vLocalPos = position;
+          vWorldY = (modelMatrix*vec4(position,1.)).y;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           vViewPosition = -mvPosition.xyz;
           vNormal = normalize(normalMatrix * normal);
@@ -1623,10 +1623,12 @@ export class MixologyRenderer3D {
       fragmentShader: `
         uniform vec3 uLiquidTint;
         uniform float uHasLiquid;
+        uniform float uSurfaceY;
         uniform float uTemper;
         varying vec3 vNormal;
         varying vec3 vViewPosition;
         varying vec3 vLocalPos;
+        varying float vWorldY;
 
         void main() {
           vec3 normal = normalize(vNormal);
@@ -1636,21 +1638,22 @@ export class MixologyRenderer3D {
 
           // Smooth natural internal crystal cloud core (eliminates repeating diagonal polka-dot/oval grid artifacts!)
           float distFromCenter = length(vLocalPos);
-          float coreMist = smoothstep(0.75, 0.08, distFromCenter) * (1.0 - uTemper * 0.68) * 0.18;
+          float coreMist = (1.-smoothstep(.08,.75,distFromCenter)) * (1.0 - uTemper * 0.68) * 0.18;
           float microFracture = pow(max(0.0, sin(vLocalPos.x * 3.1 + vLocalPos.y * 2.3 + vLocalPos.z * 2.7)), 4.0) * (1.0 - uTemper * 0.7) * 0.07;
           float frost = coreMist + microFracture;
 
           vec3 iceCore = mix(vec3(0.84, 0.94, 1.0), vec3(0.96, 0.98, 1.0), uTemper * 0.55);
           vec3 warmTransmit = vec3(1.0, 0.90, 0.72) * pow(1.0 - facing, 1.35) * 0.28;
-          vec3 liquidGlow = uLiquidTint * uHasLiquid * smoothstep(0.42, -0.38, vLocalPos.y) * 0.46;
+          float wet = (1.-smoothstep(-.012,.012,vWorldY-uSurfaceY))*uHasLiquid;
+          vec3 liquidGlow = uLiquidTint*wet*.42;
 
           vec3 refl = reflect(-viewDir, normal);
           float specWarm = pow(max(0.0, dot(refl, normalize(vec3(0.45, 0.72, 0.52)))), 56.0);
           float specCool = pow(max(0.0, dot(refl, normalize(vec3(-0.68, 0.42, 0.6)))), 36.0);
           vec3 spec = vec3(1.0, 0.96, 0.86) * specWarm * 0.95 + vec3(0.58, 0.88, 1.0) * specCool * 0.45;
 
-          vec3 col = iceCore * 0.74 + warmTransmit + liquidGlow + vec3(frost) + vec3(0.92, 0.97, 1.0) * fresnel * 0.62 + spec;
-          float alpha = clamp(0.18 + fresnel * 0.56 + frost * 0.45 + specWarm * 0.44, 0.14, 0.86);
+          vec3 col = iceCore * (.67 - .29*wet) + warmTransmit + liquidGlow + vec3(frost) + vec3(0.92, 0.97, 1.0) * fresnel * 0.62 + spec;
+          float alpha = clamp(0.15 + fresnel * 0.48 + frost * 0.45 + specWarm * 0.44, 0.14, 0.86);
           gl_FragColor = vec4(col, alpha);
         }
       `
@@ -1698,7 +1701,7 @@ export class MixologyRenderer3D {
       // Highball uses a tall Collins spear that fills the glass snugly from bottom to near-top!
       const w = isMartini ? 0.92 : isHighball ? 1.16 : 1.40;
       const h = isMartini ? 0.56 : isHighball ? spec.liquidMaxHeight * 0.90 : spec.liquidMaxHeight * 0.84;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), iceMat);
+      const block = new THREE.Mesh(new RoundedBoxGeometry(w,h,w,2,.055), iceMat);
       const restY = isMartini ? spec.liquidBottomY + 0.82 : spec.liquidBottomY + h * 0.5 + 0.02;
       spawnBody(block, 0, restY, 0, w * Math.SQRT1_2, h * 0.5, [0, Math.PI * 0.14, 0], 0, true);
     } else if (type === 'sphere') {
@@ -1727,7 +1730,7 @@ export class MixologyRenderer3D {
       const boundR = size * 0.84;
       const halfH = size * 0.76;
       for (let i = 0; i < count; i++) {
-        const cube = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), iceMat);
+        const cube = new THREE.Mesh(new RoundedBoxGeometry(size,size,size,2,size*.105), iceMat);
         const angle = (i / count) * Math.PI * 2 + 0.35;
         const restY = spec.liquidBottomY + (isMartini ? 0.64 : halfH + 0.04) + i * (size * 0.68);
         const innerR = this.getGlassInnerRadiusAtY(restY - halfH * 0.7);
@@ -2382,7 +2385,8 @@ export class MixologyRenderer3D {
     this.barspoonGroup.visible = false;
 
     this.camera.aspect = width / height;
-    this.camera.setViewOffset(width, height, 0, Math.round(height * 0.068), width, height);
+    const liveShift = this.camera.view?.enabled ? this.camera.view.offsetY / this.camera.view.fullHeight : 0;
+    this.camera.setViewOffset(width,height,0,height*liveShift,width,height);
     this.camera.updateProjectionMatrix();
 
     this.renderer.setPixelRatio(1);
@@ -2404,36 +2408,44 @@ export class MixologyRenderer3D {
   }
 
   private handlePointerDown(event: PointerEvent): void {
-    if (!this.drinkVisible || this.vesselMode !== 'glass' || !this.glassMesh) return;
+    this.pointers.add(event.pointerId);
+    this.framing.takeControl();
+    this.glassSpinVel = 0;
+    this.draggingGlass = false;
+    this.controls.enableRotate = true;
+    if (this.pointers.size !== 1 || event.button !== 0 || !this.drinkVisible ||
+        this.vesselMode !== 'glass' || !this.glassMesh) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    this.pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObject(this.glassMesh, false);
-    if (hits.length > 0) {
-      this.draggingGlass = true;
-      this.lastDragClientX = event.clientX;
-      this.controls.enabled = false;
-      this.renderer.domElement.style.cursor = 'ew-resize';
-    }
+    this.pointerNdc.set(2*(event.clientX-rect.left)/rect.width-1, 1-2*(event.clientY-rect.top)/rect.height);
+    this.raycaster.setFromCamera(this.pointerNdc,this.camera);
+    if (!this.raycaster.intersectObject(this.glassMesh,false).length) return;
+    this.draggingGlass = true;
+    this.lastDragClientX = event.clientX;
+    this.lastDragTime = event.timeStamp;
+    // Keep OrbitControls tracking touch positions so adding a second finger can pinch.
+    this.controls.enableRotate = false;
+    this.renderer.domElement.style.cursor = 'ew-resize';
   }
 
   private handlePointerMove(event: PointerEvent): void {
-    if (!this.draggingGlass) return;
-    const dx = event.clientX - this.lastDragClientX;
+    if (!this.draggingGlass || !this.pointers.has(event.pointerId)) return;
+    const torque = (event.clientX - this.lastDragClientX)*.012;
+    const dt = Math.max(.008,(event.timeStamp-this.lastDragTime)/1000);
     this.lastDragClientX = event.clientX;
-    const torque = dx * 0.015;
+    this.lastDragTime = event.timeStamp;
     this.cocktailGroup.rotation.y += torque;
-    this.glassSpinVel = THREE.MathUtils.clamp(torque * 28, -14, 14);
-    this.swirlEnergy = Math.min(1, this.swirlEnergy + Math.abs(torque) * 0.8);
+    this.glassSpinVel = THREE.MathUtils.clamp(torque/dt*.52,-6,6);
+    this.swirlEnergy = Math.min(1,this.swirlEnergy+Math.abs(torque)*.45);
   }
 
-  private handlePointerUp(): void {
-    if (!this.draggingGlass) return;
+  private handlePointerUp(event: PointerEvent): void {
+    if (!this.pointers.delete(event.pointerId)) return;
     this.draggingGlass = false;
-    this.controls.enabled = true;
+    if (event.type === 'pointercancel' || event.timeStamp-this.lastDragTime > 85 || this.motionPreference.matches) {
+      this.glassSpinVel = 0;
+    }
+    this.controls.enableRotate = true;
     this.renderer.domElement.style.cursor = 'grab';
   }
 
@@ -2920,7 +2932,9 @@ export class MixologyRenderer3D {
     const spec = this.activeGlassSpec;
     const hasLiquid = effectiveFill > 0.03;
     const surfaceY = spec.liquidBottomY + spec.liquidMaxHeight * effectiveFill;
-    const subSteps = 2;
+    const upper = this.targetFluidBins.at(-1);
+    const liquidDensity = upper?.density ?? 1;
+    const subSteps = Math.max(1,Math.ceil(dt*90));
     const sdt = dt / subSteps;
 
     const isStirring = (this.cocktailGroup.userData.anim as { mode?: string } | undefined)?.mode === 'stir';
@@ -2943,7 +2957,7 @@ export class MixologyRenderer3D {
               body.landed = true;
               this.emitIceSound(true);
             }
-            const buoyAccel = (13.5 / body.density) * submerged;
+            const buoyAccel = (13.5 * liquidDensity / body.density) * submerged;
             body.vel.y += buoyAccel * sdt;
 
             const drag = Math.exp(-(3.6 * submerged + 0.45) * sdt);
@@ -3057,6 +3071,7 @@ export class MixologyRenderer3D {
 
     const curH = spec.liquidMaxHeight * effectiveFill;
     const topY = spec.liquidBottomY + curH;
+    this.iceUniforms.uSurfaceY.value = (topY + this.cocktailGroup.position.y)*DRINK_RIG_SCALE;
 
     // Reflective top liquid surface cap
     if (this.liquidSurfaceMesh) {
@@ -3183,12 +3198,21 @@ export class MixologyRenderer3D {
 
   setPosterOpen(open: boolean): void {
     this.posterOpen = open;
+    if (open) this.glassSpinVel = 0;
   }
 
   private resize(): void {
     const width = Math.max(1, this.mount.clientWidth);
     const height = Math.max(1, this.mount.clientHeight);
+    const rotated = (this.camera.aspect < .85) !== (width / height < .85);
     this.camera.aspect = width / height;
+    if (rotated && this.drinkVisible) {
+      const factor = width/height < .85 ? 1.24/1.04 : 1.04/1.24;
+      const scaled = (r: number) => THREE.MathUtils.clamp(r*factor,3.2,9.5);
+      if (this.wideDistance) this.wideDistance = scaled(this.wideDistance);
+      if (this.studioRadius) this.studioRadius = scaled(this.studioRadius);
+      this.frameDrink(scaled(this.framing.destinationDistance));
+    }
     this.updateCameraViewOffset();
     const ratio = this.budget.resize(width, height, window.devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches);
     this.renderer.setPixelRatio(ratio);
@@ -3197,8 +3221,8 @@ export class MixologyRenderer3D {
 
   private animate(time: number): void {
     if (this.disposed) return;
-    if (document.hidden || (this.posterOpen && time - this.lastTime < 125)) {
-      if (document.hidden) this.lastTime = time;
+    if (document.hidden || this.posterOpen) {
+      this.lastTime = time;
       this.rafId = requestAnimationFrame((next) => this.animate(next));
       return;
     }
@@ -3207,7 +3231,8 @@ export class MixologyRenderer3D {
       const ratio = this.budget.sample(time - this.lastTime);
       if (ratio !== undefined) this.renderer.setPixelRatio(ratio);
     }
-    const dt = Math.min(0.045, (time - this.lastTime) / 1000 || 0.016);
+    const frameSeconds = Math.max(.001,Math.min(.12,(time-this.lastTime)/1000));
+    const dt = Math.min(.045,frameSeconds);
     this.lastTime = time;
     this.elapsed += dt;
     this.liquidUniforms.uTime.value = this.elapsed;
@@ -3216,13 +3241,13 @@ export class MixologyRenderer3D {
     // Smooth horizontal vessel sliding + physical glass drag-spin coasting
     if (this.drinkVisible) {
       const prevX = this.glassCurrentX;
-      this.glassCurrentX += (this.glassTargetX - this.glassCurrentX) * Math.min(1, dt * 7.5);
+      this.glassCurrentX += (this.glassTargetX - this.glassCurrentX) * (this.motionPreference.matches ? 1 : 1-Math.exp(-10*dt));
       this.cocktailGroup.position.x = this.glassCurrentX;
       const instantVel = (this.glassCurrentX - prevX) / Math.max(0.008, dt);
 
       if (!this.draggingGlass && Math.abs(this.glassSpinVel) > 0.01) {
         this.cocktailGroup.rotation.y += this.glassSpinVel * dt;
-        this.glassSpinVel *= Math.exp(-2.3 * dt);
+        this.glassSpinVel *= Math.exp(-5 * dt);
         this.swirlEnergy = Math.max(this.swirlEnergy, Math.min(0.85, Math.abs(this.glassSpinVel) * 0.08));
         this.glassSpinClinkCooldown -= dt;
         if (Math.abs(this.glassSpinVel) > 4.5 && this.iceBodies.length > 0 && this.glassSpinClinkCooldown <= 0) {
@@ -3236,7 +3261,7 @@ export class MixologyRenderer3D {
       this.liquidUniforms.uSloshX.value = this.glassVelocityX;
 
       if (!this.shakerPourBackAnim) {
-        this.shakerCurrentX += (this.shakerTargetX - this.shakerCurrentX) * Math.min(1, dt * 7.5);
+        this.shakerCurrentX += (this.shakerTargetX - this.shakerCurrentX) * (this.motionPreference.matches ? 1 : 1-Math.exp(-10*dt));
         this.shakerGroup.position.x = this.shakerCurrentX;
         if (this.vesselMode === 'glass' && Math.abs(this.shakerCurrentX - 6.5) < 0.14) {
           this.shakerGroup.visible = false;
@@ -3269,13 +3294,13 @@ export class MixologyRenderer3D {
       const rimR = this.activeGlassSpec.rimRadius;
 
       if (p < 0.25) {
-        const t = p / 0.25;
+        const t = THREE.MathUtils.smoothstep(p,0,.25);
         this.shakerGroup.position.set(
           THREE.MathUtils.lerp(0, rimR + 0.95, t),
           THREE.MathUtils.lerp(0, rimY + 0.8, t),
           0
         );
-        this.shakerGroup.rotation.z = THREE.MathUtils.lerp(0, 1.85, t);
+        this.shakerGroup.rotation.z = THREE.MathUtils.lerp(0, 1.92, t);
       } else if (p < 0.78) {
         this.shakerGroup.position.set(rimR + 0.95, rimY + 0.8 + Math.sin(p * 18) * 0.04, 0);
         this.shakerGroup.rotation.z = 1.92;
@@ -3305,7 +3330,7 @@ export class MixologyRenderer3D {
           });
         }
       } else {
-        const t = (p - 0.78) / 0.22;
+        const t = THREE.MathUtils.smoothstep(p,.78,1);
         this.shakerGroup.position.set(
           THREE.MathUtils.lerp(rimR + 0.95, 6.5, t),
           THREE.MathUtils.lerp(rimY + 0.8, 0, t),
@@ -3473,7 +3498,8 @@ export class MixologyRenderer3D {
         delete this.cocktailGroup.userData.anim;
       }
     } else {
-      this.cocktailGroup.position.y += (0 - this.cocktailGroup.position.y) * 0.16;
+      this.liftAge = Math.min(1,this.liftAge+dt/.3);
+      this.cocktailGroup.position.y = .065*Math.sin(this.liftAge*Math.PI)**2;
       this.cocktailGroup.rotation.z += (0 - this.cocktailGroup.rotation.z) * 0.16;
     }
 
@@ -3522,7 +3548,13 @@ export class MixologyRenderer3D {
       posAttr.needsUpdate = true;
     }
 
-    this.controls.update();
+    if (this.framing.step(frameSeconds)) this.updateCameraViewOffset();
+    this.controls.dampingFactor = 1-Math.exp(-10*frameSeconds);
+    this.controls.update(frameSeconds);
+    if (!this.revealMode && this.drinkVisible && this.controls.getDistance() >= 3.2) {
+      this.controls.minDistance = 3.2;
+      this.controls.maxDistance = Math.max(9.5,this.controls.getDistance());
+    }
     this.renderer.render(this.scene, this.camera);
     this.rafId = requestAnimationFrame((next) => this.animate(next));
   }
