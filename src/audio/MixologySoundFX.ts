@@ -7,6 +7,7 @@ export class MixologySoundFX {
   private sfxEnabled = true;
   private musicEnabled = true;
   private musicRunning = false;
+  private readonly musicLevel = .38;
   private musicTimer?: number;
   private beatStep = 0;
 
@@ -177,8 +178,18 @@ export class MixologySoundFX {
     if (!this.context) {
       this.context = new AudioContextClass();
       this.musicMaster = this.context.createGain();
-      this.musicMaster.gain.value = 0.16;
-      this.musicMaster.connect(this.context.destination);
+      this.musicMaster.gain.value = .0001;
+      const compressor = this.context.createDynamicsCompressor();
+      compressor.threshold.value = -15;
+      compressor.ratio.value = 3;
+      compressor.attack.value = .009;
+      compressor.release.value = .22;
+      this.musicMaster.connect(compressor).connect(this.context.destination);
+      const echo = this.context.createDelay(1);
+      const wet = this.context.createGain();
+      echo.delayTime.value = .27;
+      wet.gain.value = .09;
+      this.musicMaster.connect(echo).connect(wet).connect(compressor);
     }
     return this.context;
   }
@@ -231,7 +242,7 @@ export class MixologySoundFX {
     if (this.musicMaster) {
       const now = ctx.currentTime;
       this.musicMaster.gain.cancelScheduledValues(now);
-      this.musicMaster.gain.setTargetAtTime(0.16, now, 0.25);
+      this.musicMaster.gain.setTargetAtTime(this.musicLevel, now, 0.25);
     }
 
     const chords: readonly number[][] = [
@@ -266,16 +277,21 @@ export class MixologySoundFX {
 
     const bluesScale = [261.63, 311.13, 349.23, 369.99, 392.0, 466.16, 523.25];
 
-    const tick = () => {
-      if (!this.musicRunning || !this.musicEnabled || !this.context || !this.musicMaster) return;
-      if (this.context.state !== 'running') return;
+    const scheduleBeat = (now:number) => {
 
       const step = this.beatStep % 48;
       const bar = Math.floor(step / 4);
       const beatInBar = step % 4;
-      const now = this.context.currentTime;
-
-      this.playMusicNote(walkingBass[step], 0.72, 'triangle', 0.24, 340, now);
+      this.playMusicNote(walkingBass[step], .76, 'triangle', .21, 490, now);
+      // The octave keeps the walking bass audible on small speakers.
+      this.playMusicNote(walkingBass[step]*2, .44, 'sine', .088, 750, now);
+      this.playBrushHit(now+.54, beatInBar%2 ? .008 : .014);
+      const phrase = [4,6,5,4,2,1,0,2,4,5,3,2];
+      if (beatInBar===3) {
+        const lead = bluesScale[phrase[bar]];
+        this.playMusicNote(lead,.58,'triangle',.071,1380,now+.54);
+        this.playMusicNote(lead*2,.21,'sine',.024,1850,now+.54);
+      }
 
       if (beatInBar === 0) {
         chords[bar].forEach((freq, i) => {
@@ -302,8 +318,17 @@ export class MixologySoundFX {
       this.beatStep++;
     };
 
+    let next = ctx.currentTime+.04;
+    const tick = () => {
+      if (ctx.state !== 'running' || !this.musicRunning || document.hidden) return;
+      next = Math.max(next, ctx.currentTime+.015);
+      while (next < ctx.currentTime+.3) {
+        scheduleBeat(next);
+        next += .81;
+      }
+    };
     tick();
-    this.musicTimer = window.setInterval(tick, 810);
+    this.musicTimer = window.setInterval(tick, 90);
   }
 
   private stopBluesLoop(): void {
@@ -346,7 +371,7 @@ export class MixologySoundFX {
     osc.stop(startTime + duration + 0.05);
   }
 
-  private playBrushHit(startTime: number): void {
+  private playBrushHit(startTime: number, level=.025): void {
     if (!this.context || !this.musicMaster) return;
     const src = this.context.createBufferSource();
     src.buffer = this.ensureNoiseBuffer(this.context);
@@ -355,7 +380,7 @@ export class MixologySoundFX {
     filter.frequency.setValueAtTime(4200, startTime);
     const gain = this.context.createGain();
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(0.025, startTime + 0.02);
+    gain.gain.linearRampToValueAtTime(level, startTime + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.16);
     src.connect(filter).connect(gain).connect(this.musicMaster);
     src.start(startTime);

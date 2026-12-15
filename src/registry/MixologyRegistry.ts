@@ -160,6 +160,18 @@ export class MixologyRegistry {
       ['egg-white', '蛋清', 'dairy', 0, '#f8fafc', .32, 1.01, false, '绵密泡沫与丝滑口感', [0, 1.5, 1, 1, 0], 'ml', 9, 6],
       ['cream', '淡奶油', 'dairy', 0, '#fff7ed', .72, 1.03, false, '奶油厚度与甜香', [0, .4, 5.8, 1, 0], 'ml', 8, 8],
       ['bitters-angostura', '安高天娜苦精', 'bitters', 44, '#7f1d1d', .9, 1.05, false, '一滴改变全局的香料苦精', [3, .2, 4, 9.2, 0], 'dash'],
+      ['cachaca','卡莎萨','spirits',40,'#fff7cb',.3,.95,false,'甘蔗与青草清香',[8,.5,2,2,0]],
+      ['cacao','白可可利口酒','liqueurs',22,'#fff5cb',.4,1.08,false,'可可豆与香草',[4,0,8,2,0]],
+      ['maraschino','黑樱桃利口酒','liqueurs',32,'#ffeedb',.4,1.04,false,'樱桃与果核香',[6,.5,6,2,0]],
+      ['violette','紫罗兰利口酒','liqueurs',20,'#6040a1',.7,1.09,false,'清甜紫罗兰花香',[4,0,7,3,0]],
+      ['lillet','利莱白','liqueurs',17,'#ffd775',.5,1.02,false,'白葡萄与柑橘',[3,2,5,4,0]],
+      ['orgeat','杏仁糖浆','mixers',0,'#ffeacc',.72,1.2,false,'杏仁与橙花',[0,0,9,1,0]],
+      ['raspberry','覆盆子糖浆','mixers',0,'#bf1647',.8,1.17,false,'酸甜红莓',[0,3,8,1,0]],
+      ['ginger','鲜姜汁','mixers',0,'#ffce52',.76,1.02,false,'生姜辛香',[0,2,1,6,0]],
+      ['absinthe','苦艾酒','bitters',60,'#96be53',.6,.91,false,'茴香与草本点缀',[10,0,2,9,0],'dash'],
+      ['peychaud','裴乔苦精','bitters',35,'#932332',.84,1.01,false,'茴香与樱桃香料',[6,1,3,8,0],'dash'],
+      ['hot-sauce','辣椒仔辣酱','oddities',0,'#d44724',.82,1.03,false,'酸辣发酵椒香',[0,5,0,6,0],'dash'],
+      ['worcester','伍斯特酱','oddities',0,'#542a19',.9,1.04,false,'发酵咸香',[0,4,2,5,0],'dash'],
       ['bitters-orange', '橙味苦精', 'bitters', 28, '#ea580c', .75, 1.04, false, '柑橘皮与香料苦韵', [2, .5, 3.5, 7.5, 0], 'dash']
     ];
     for (const [id, name, category, abv, color, opacity, density, sparkle, desc, flavor, measure, foam, cloudiness] of rows) {

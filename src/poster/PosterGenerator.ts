@@ -231,13 +231,14 @@ export class PosterGenerator {
     }
   }
 
-  static generate(
+  static async generate(
     analysis: AnalysisResult,
     snapshot: string,
     theme: PosterTheme = 'obsidian',
     shareUrl = '',
     predecodedImage?: HTMLImageElement
   ): Promise<PosterOutput> {
+    const qr = shareUrl ? await import('./recipeQR').then(m=>m.drawRecipeQR(shareUrl,270)).catch(()=>null) : null;
     return new Promise((resolve) => {
       const width = 900;
       const height = 1600;
@@ -265,6 +266,16 @@ export class PosterGenerator {
           this.renderSpeakeasyTicketStub(ctx, width, height, palette, analysis, img, shareUrl);
         }
 
+        if (qr) {
+          ctx.save();
+          ctx.setTransform(1,0,0,1,0,0);
+          ctx.drawImage(qr,790,1450);
+          ctx.fillStyle = theme==='receipt' ? '#573f25' : '#f1d299';
+          ctx.textAlign = 'center';
+          ctx.font = '600 23px system-ui, sans-serif';
+          ctx.fillText('扫 码 复 刻',925,1756);
+          ctx.restore();
+        }
         canvas.toBlob((blob) => {
           if (blob) {
             resolve({
@@ -373,22 +384,22 @@ export class PosterGenerator {
     // Prominent Secondary Hook: Most Similar Classic Cocktail (30px!)
     ctx.fillStyle = palette.accentBright;
     ctx.font = '700 30px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseSimilarLine(analysis), leftX, 1130);
+    ctx.fillText(conciseSimilarLine(analysis), leftX, 1130, 554);
 
     // Monumental Serif Display Title (76px!)
     let titleSize = 76;
     ctx.font = `700 ${titleSize}px "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif`;
-    while (ctx.measureText(analysis.title).width > maxW && titleSize > 44) {
+    while (ctx.measureText(analysis.title).width > 554 && titleSize > 44) {
       titleSize -= 2;
       ctx.font = `700 ${titleSize}px "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif`;
     }
     ctx.fillStyle = '#faf6ef';
-    ctx.fillText(analysis.title, leftX, 1222);
+    ctx.fillText(analysis.title, leftX, 1222, 554);
 
     // Single Emotional Quote (28px, max 2 clean lines!)
     ctx.fillStyle = 'rgba(250, 246, 239, 0.92)';
     ctx.font = '500 28px "Manrope", "PingFang SC", system-ui, sans-serif';
-    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1292, w - 252, 42, 2);
+    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1292, w - 350, 42, 2);
 
     // Clean Poster Divider
     ctx.fillStyle = palette.divider;
@@ -397,7 +408,7 @@ export class PosterGenerator {
     // Crisp Secondary Recipe & ABV Strip (25px — crystal clear!)
     ctx.fillStyle = '#faf6ef';
     ctx.font = '600 25px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseRecipeLine(analysis), leftX, 1480);
+    ctx.fillText(conciseRecipeLine(analysis), leftX, 1480, 554);
 
     // Concise Attribution Line (22px!)
     const footerRight = analysis.creatorName
@@ -407,8 +418,7 @@ export class PosterGenerator {
     ctx.font = '600 22px "Manrope", "PingFang SC", system-ui, sans-serif';
     ctx.fillText(footerRight, leftX, 1526);
 
-    // Bold Legible Brand Seal Stamp
-    this.drawBarStamp(ctx, w - 122, 1344, palette, analysis);
+
   }
 
   /**
@@ -467,22 +477,22 @@ export class PosterGenerator {
     // Monumental Serif Title (64px!)
     let titleSize = 64;
     ctx.font = `700 ${titleSize}px "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif`;
-    while (ctx.measureText(analysis.title).width > w - 108 && titleSize > 38) {
+    while (ctx.measureText(analysis.title).width > 554 && titleSize > 38) {
       titleSize -= 2;
       ctx.font = `700 ${titleSize}px "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif`;
     }
     ctx.fillStyle = palette.textPrimary;
-    ctx.fillText(analysis.title, leftX, 1184);
+    ctx.fillText(analysis.title, leftX, 1184, 554);
 
     // Prominent Secondary Hook (28px!)
     ctx.fillStyle = palette.accent;
     ctx.font = '700 28px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseSimilarLine(analysis), leftX, 1238);
+    ctx.fillText(conciseSimilarLine(analysis), leftX, 1238, 554);
 
     // Concise Warm Quote (26px, max 2 lines)
     ctx.fillStyle = palette.textSecondary;
     ctx.font = '500 26px "Manrope", "PingFang SC", system-ui, sans-serif';
-    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1304, w - 252, 40, 2);
+    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1304, w - 350, 40, 2);
 
     // Clean Gallery Colophon
     ctx.fillStyle = palette.divider;
@@ -498,7 +508,7 @@ export class PosterGenerator {
     ctx.font = '600 22px "Manrope", "PingFang SC", system-ui, sans-serif';
     ctx.fillText(conciseRecipeLine(analysis), leftX + 66, 1532);
 
-    this.drawBarStamp(ctx, w - 120, 1344, palette, analysis);
+
   }
 
   /**
@@ -581,23 +591,23 @@ export class PosterGenerator {
       ctx.font = `700 ${titleSize}px "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif`;
     }
     ctx.fillStyle = palette.textPrimary;
-    ctx.fillText(analysis.title, leftX, 1154);
+    ctx.fillText(analysis.title, leftX, 1154, 554);
 
     ctx.fillStyle = palette.accentBright;
     ctx.font = '700 28px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseSimilarLine(analysis), leftX, 1208);
+    ctx.fillText(conciseSimilarLine(analysis), leftX, 1208, 554);
 
     // Bold concise recipe & ABV line (25px!)
     ctx.fillStyle = palette.textSecondary;
     ctx.font = '600 25px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseRecipeLine(analysis), leftX, 1268);
+    ctx.fillText(conciseRecipeLine(analysis), leftX, 1268, 554);
 
     // Concise Quote (25px, 2 lines max)
     ctx.fillStyle = palette.textMuted;
     ctx.font = '500 25px "Manrope", "PingFang SC", system-ui, sans-serif';
-    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1326, w - 252, 38, 2);
+    this.wrapText(ctx, `“${analysis.humanNote}”`, leftX, 1326, w - 350, 38, 2);
 
-    this.drawBarStamp(ctx, w - 122, 1286, palette, analysis);
+
 
     // Clean Graphic Barcode Footer (Bold, Graphic — No Tiny Unreadable URL!)
     const footY = 1432;

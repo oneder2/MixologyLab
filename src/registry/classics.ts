@@ -4,6 +4,17 @@ type Formula = [id: string, label: string, glass: string, ice: Preset['ice'], mi
   garnish: Preset['garnish'], portions: [string, number][]];
 
 const formulas: Formula[] = [
+  ['long-island','长岛冰茶','highball','cubes','build',['lime'],[['gin',15],['white-rum',15],['tequila',15],['vodka',15],['cointreau',15],['lemon-juice',25],['simple-syrup',15],['cola',60]]],
+  ['grasshopper','绿色蚱蜢','martini','none','shake',[],[['mint-liqueur',30],['cacao',30],['cream',30]]],
+  ['mai-tai','迈泰','rocks','crushed','shake',['mint','lime'],[['white-rum',30],['dark-rum',30],['cointreau',15],['orgeat',15],['lime-juice',25]]],
+  ['penicillin','青霉素','rocks','block','shake',[],[['whiskey',60],['honey',15],['ginger',10],['lemon-juice',25]]],
+  ['bloody-mary','血腥玛丽','highball','cubes','stir',['lime'],[['vodka',45],['tomato',90],['lemon-juice',15],['worcester',2],['hot-sauce',2]]],
+  ['amaretto-sour','杏仁酸','rocks','cubes','shake',['cherry'],[['amaretto',50],['lemon-juice',25],['simple-syrup',5],['egg-white',15]]],
+  ['aviation','航空','martini','none','shake',['cherry'],[['gin',45],['maraschino',15],['violette',5],['lemon-juice',15]]],
+  ['corpse-reviver','尸体复苏者','martini','none','shake',['orange-peel'],[['gin',25],['cointreau',25],['lillet',25],['lemon-juice',25],['absinthe',1]]],
+  ['caipirinha','卡琵莉亚','rocks','crushed','build',['lime'],[['cachaca',60],['lime-juice',25],['simple-syrup',15]]],
+  ['sazerac','萨泽拉克','rocks','none','stir',[],[['brandy',50],['simple-syrup',5],['peychaud',2],['absinthe',1]]],
+  ['clover-club','四叶苜蓿','martini','none','shake',[],[['gin',45],['raspberry',15],['lemon-juice',15],['egg-white',15]]],
   ['negroni','内格罗尼','rocks','block','stir',['orange-peel'],[['gin',30],['campari',30],['sweet-vermouth',30]]],
   ['manhattan','曼哈顿','martini','none','stir',['cherry'],[['whiskey',50],['sweet-vermouth',20],['bitters-angostura',1]]],
   ['dry-martini','干马天尼','martini','none','stir',['olive-pick'],[['gin',60],['dry-vermouth',10]]],

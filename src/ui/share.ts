@@ -1,3 +1,4 @@
+import { expandLink } from '../poster/compactLink';
 import type { MixologyEngine } from '../engine/MixologyEngine';
 
 export function recipeUrl(href: string, code?: string): string {
@@ -19,7 +20,7 @@ export function syncRecipeToUrl(engine: MixologyEngine): void {
 export function extractRecipeCodeFromUrl(href = location.href): string | null {
   const url = new URL(href);
   const code = new URLSearchParams(url.hash.slice(1)).get('recipe') ?? url.searchParams.get('recipe');
-  return code?.replaceAll(' ', '+') ?? null;
+  return code?.replaceAll(' ', '+') ?? expandLink(url.hash);
 }
 
 export function restoreRecipeFromUrl(engine: MixologyEngine): boolean {

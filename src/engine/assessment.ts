@@ -43,6 +43,11 @@ function signature(ids: string[], name: (id: string) => string, state: EngineSta
   if (has('tequila') && has('cointreau') && has('lime-juice')) return '青柠先声夺人，橙香一退，龙舌兰才慢慢显出来。';
   if (has('grenadine') && has('orange-juice') && state.mixMode === 'build') return '石榴糖浆沉进橙汁里，杯底藏着今天的日出。';
   if (has('coffee')) return notes.coffee;
+  if (has('tomato') && has('worcester')) return '番茄的鲜味碰上伍斯特酱，早午餐可以开席了。';
+  if (has('ginger') && has('honey')) return '蜂蜜把姜的辛辣藏了一会儿，收尾才露出来。';
+  if (has('cacao') && has('mint-liqueur')) return '薄荷的凉意贴着可可香，像一颗刚拆开的夹心糖。';
+  if (has('maraschino') && has('violette')) return '一抹紫罗兰落在樱桃香上，柠檬把尾韵收得很干净。';
+  if (has('orgeat') && has('dark-rum')) return '杏仁的暖香托着黑朗姆，青柠在最后亮了一下。';
   if (ids.length === 1) return `只选了${name(ids[0])}。这一次，就听它独奏。`;
   const [a,b] = ids.map(name);
   if (state.garnishes.has('mint')) return `薄荷先碰到鼻尖，接着才是${a}和${b}。`;
@@ -83,6 +88,7 @@ export function assess(registry: MixologyRegistry, state: EngineState): Assessme
     const extraShare = extra.reduce((sum,id) => sum + actual.get(id)!,0);
     const overlap = shared.reduce((sum,id) => sum + Math.min(reference.get(id)!,actual.get(id)!),0);
     if (overlap < .59 || extraShare > .24 || extra.some(id => registry.getIngredient(id)?.category === 'spirits')) continue;
+    if (extra.some(id => ['hot-sauce','worcester'].includes(id))) continue;
     const rank = overlap - .09 * missing.length - .07 * extra.length;
     if (!best || best.rank < rank) best = { recipe, overlap, missing, extra, rank };
   }

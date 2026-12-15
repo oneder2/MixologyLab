@@ -1747,3 +1747,17 @@ dialog.modal-dialog::backdrop {
   .pc-glare, .pc-shine { display: none; }
   .seg-switch button { padding: 7px 9px; }
 }
+#qr-dialog { text-align:center; padding:36px 24px 24px; background:#201915; color:#efd19f; }
+#qr-art canvas { width:min(70vw,42dvh,330px); height:auto; margin:16px auto; border-radius:8px; }
+#show-qr { color:#f5d69b; border-color:#c2976066; padding:8px 16px; }
+@media (max-aspect-ratio: 1.05) {
+  .start-overlay:has(#shared-start-card:not([hidden])) { justify-content:flex-end;align-items:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  #shared-start-card { padding:14px;max-height:46dvh;max-width:440px; }
+  #shared-chart svg { max-height:88px; }
+  #shared-start-card .start-actions { margin-top:6px;gap:6px; }
+  #shared-start-card .start-sub { margin:6px auto; }
+}
+@media (min-aspect-ratio: 1.05) {
+  .start-overlay:has(#shared-start-card:not([hidden])) { align-items:flex-start;justify-content:center;padding-left:4vw; }
+  #shared-start-card { max-width:39vw; }
+}

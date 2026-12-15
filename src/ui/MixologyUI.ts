@@ -21,7 +21,7 @@ import {
   getPatternAsset
 } from './assets';
 import { BRAND_LOGO_SVG, ICONS } from './brand';
-import { buildShareUrl, restoreRecipeFromUrl, syncRecipeToUrl } from './share';
+import { extractRecipeCodeFromUrl, buildShareUrl, restoreRecipeFromUrl, syncRecipeToUrl } from './share';
 import './styles.css';
 
 type AppView = 'start' | 'studio' | 'reveal' | 'delivery';
@@ -123,7 +123,9 @@ export class MixologyUI {
     this.renderer.onIceLand((iceType, hasLiquid) => {
       this.sound.playIceImpact(iceType, hasLiquid);
     });
-    this.renderer.syncFromSnapshot(this.engine.getSnapshot());
+    this.renderer.setSharedPreview(this.isSharedArrival);
+    if (this.isSharedArrival) this.renderer.presentServing(this.engine.getSnapshot());
+    else this.renderer.syncFromSnapshot(this.engine.getSnapshot());
     this.renderer.setDrinkVisible(this.isSharedArrival, false);
     this.renderer.resetCamera(true);
   }
@@ -179,7 +181,7 @@ export class MixologyUI {
         <div class="start-card" id="normal-start-card">
           <div class="start-logo-wrap" aria-hidden="true">${BRAND_LOGO_SVG}</div>
           <h1 id="start-heading" class="hero-heading" tabindex="-1">坐上蓝调吧台<br />调一杯今夜专属</h1>
-          <p class="body-5 start-sub">选杯雕纹、落冰扇醒、量杯手摇，最后亲自取景拍下你的专属画报。</p>
+          <p class="body-5 start-sub">点原料倒酒，拖杯身旋转，双指缩放。第一次来？从灵感酒谱挑一杯试试。</p>
           <div class="start-actions">
             <button id="start-enter-btn" class="primary-cta button-md" type="button">
               <span>入座开始调酒</span>${ICONS.arrowRight}
@@ -287,6 +289,7 @@ export class MixologyUI {
           </div>
         </div>
 
+        <button id="show-qr" type="button" class="mini-pill-btn caption-4">▦　放大复刻码</button>
         <div class="delivery-bottom-bar">
           <button id="download-poster-btn" class="primary-cta button-sm" type="button">
             ${ICONS.download}<span>保存原图</span>
@@ -320,6 +323,12 @@ export class MixologyUI {
           <p class="caption-4 modal-desc">选一杯带到吧台，继续加料或直接装饰。</p>
           <div class="recipe-menu">${recipeMenu(this.registry)}</div>
         </div>
+      </dialog>
+      <dialog class="modal-dialog" id="qr-dialog" closedby="any" aria-label="扫码复刻">
+        <form method="dialog"><button class="modal-close" aria-label="关闭">×</button></form>
+        <p class="caption-4">MIXOLOGY BAR　·　扫码复刻</p>
+        <div id="qr-art"></div>
+        <strong id="qr-caption"></strong>
       </dialog>
       <dialog class="modal-dialog" id="taste-dialog" closedby="any" aria-labelledby="taste-title">
         <div class="modal-inner">
@@ -454,6 +463,20 @@ export class MixologyUI {
     const endHold = () => this.stopHoldShake();
     window.addEventListener('pointerup', endHold);
     window.addEventListener('pointercancel', endHold);
+    window.addEventListener('blur',endHold);
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) {
+        this.stopHoldShake();
+        this.stopGyroscope();
+      }
+    });
+    this.root.addEventListener('keydown',event=>{
+      if ((event.target as HTMLElement).id==='shake-hold-btn' && [' ','Enter'].includes(event.key)) {
+        event.preventDefault();
+        if (!event.repeat) this.startHoldShake();
+      }
+    });
+    this.root.addEventListener('keyup',event=>{if ([' ','Enter'].includes(event.key)) endHold()});
 
     this.root.addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
@@ -591,6 +614,15 @@ export class MixologyUI {
           this.posterTheme = theme;
           void this.refreshPosterImage();
         }
+      } else if (button.id === 'show-qr' && this.lastAnalysis) {
+        const {shareCode,title} = this.lastAnalysis;
+        void import('../poster/recipeQR').then(({drawRecipeQR})=>{
+          const art = drawRecipeQR(buildShareUrl(shareCode),720);
+          if(!art) return this.toast('配方过长，请复制链接分享');
+          this.root.querySelector('#qr-art')!.replaceChildren(art);
+          this.root.querySelector('#qr-caption')!.textContent = title;
+          this.root.querySelector<HTMLDialogElement>('#qr-dialog')!.showModal();
+        }).catch(()=>this.toast('复刻码未能加载，请复制链接分享'));
       } else if (button.id === 'download-poster-btn') {
         if (this.lastPoster) {
           if (navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse), (max-width: 720px)').matches) {
@@ -655,6 +687,7 @@ export class MixologyUI {
       this.toast('请先往雪克壶中加入原料');
       return;
     }
+    if (this.shakeHolding) return;
     this.shakeHolding = true;
     this.renderer?.setShakingActive(true, 1.15);
     this.sound.playShakeTick();
@@ -676,6 +709,8 @@ export class MixologyUI {
   private stopHoldShake(): void {
     if (!this.shakeHolding) return;
     this.shakeHolding = false;
+    const label = this.root.querySelector('#shake-hold-label');
+    if (label && this.shakeProgress>0) label.textContent = '继续长按 · '+this.shakeProgress+'%';
     window.clearInterval(this.shakeTickTimer);
     this.renderer?.setShakingActive(false);
   }
@@ -1087,7 +1122,8 @@ export class MixologyUI {
     }
     let candidate = rawValue;
     try {
-      if (rawValue.includes('recipe=')) {
+      if (rawValue.includes('#r=')) candidate = extractRecipeCodeFromUrl(rawValue) ?? '';
+      else if (rawValue.includes('recipe=')) {
         const match = rawValue.match(/recipe=([^&\s]+)/);
         if (match?.[1]) candidate = decodeURIComponent(match[1]);
       }
@@ -1097,7 +1133,9 @@ export class MixologyUI {
       dialog.close();
       this.isSharedArrival = true;
       syncRecipeToUrl(this.engine);
-      this.renderer?.setDrinkVisible(true, true);
+      this.renderer?.setSharedPreview(true);
+      this.renderer?.setDrinkVisible(true, false);
+      this.renderer?.resetCamera(true);
       this.goToView('start');
       this.toast('已按原配方还原好友特调');
     } else {
@@ -1133,7 +1171,9 @@ export class MixologyUI {
   }
 
   private applyView(nextView: AppView): void {
+    if (nextView!=='studio') this.stopHoldShake();
     this.view = nextView;
+    this.renderer?.setSharedPreview(nextView==='start' && this.isSharedArrival);
     this.renderer?.setPosterOpen(nextView === 'delivery');
     this.root.dataset.view = nextView;
     this.root.querySelector<HTMLElement>('.topbar')!.inert = nextView === 'delivery' || nextView === 'reveal';
@@ -1163,6 +1203,11 @@ export class MixologyUI {
   private onEngineEvent(event: string, snapshot: EngineSnapshot, payload?: Record<string, unknown>): void {
     if (event === 'RESET' || event === 'POUR_UNDONE' || event === 'PRESET_APPLIED') {
       this.renderer?.cancelPourEffects(snapshot.vesselMode);
+    }
+    if (snapshot.vesselMode!=='shaker' || !snapshot.shakerVol) {
+      this.stopHoldShake();
+      if(snapshot.vesselMode!=='shaker') this.stopGyroscope();
+      this.shakeProgress = 0;
     }
     if (event === 'POUR_ADDED' && payload?.ingredient) {
       const ing = payload.ingredient as { color: string; sparkle: boolean };
@@ -1203,7 +1248,8 @@ export class MixologyUI {
       this.renderer?.setRevealMode(false);
     }
 
-    this.renderer?.syncFromSnapshot(snapshot);
+    if (event === 'PRESET_APPLIED') this.renderer?.presentServing(snapshot);
+    else this.renderer?.syncFromSnapshot(snapshot);
     this.update(snapshot);
     if (this.view !== 'start' || this.isSharedArrival) {
       syncRecipeToUrl(this.engine);

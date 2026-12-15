@@ -1,3 +1,4 @@
+import { pourPath, strainPose } from './pourPath';
 import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
@@ -18,6 +19,7 @@ interface ActivePour {
   age: number;
   duration: number;
   ml: number;
+  strain?: boolean;
   impulsedIce: boolean;
   rippled: boolean;
 }
@@ -71,8 +73,8 @@ interface MistParticle {
 
 const DRINK_RIG_SCALE = 0.54;
 
-const POUR_RINGS = 16;
-const POUR_RADIAL = 8;
+const POUR_RINGS = 28;
+const POUR_RADIAL = 12;
 
 function createReusablePourGeometry(): THREE.BufferGeometry {
   const vertCount = (POUR_RINGS + 1) * (POUR_RADIAL + 1);
@@ -108,7 +110,8 @@ function updateReusablePourGeometry(
   curve: THREE.Curve<THREE.Vector3>,
   tailT: number,
   headT: number,
-  radius: number
+  radius: number,
+  age: number
 ): void {
   const posAttr = geo.attributes.position as THREE.BufferAttribute;
   const normAttr = geo.attributes.normal as THREE.BufferAttribute;
@@ -131,8 +134,13 @@ function updateReusablePourGeometry(
     else _pourSide.normalize();
     _pourBinorm.crossVectors(_pourTan, _pourSide).normalize();
 
-    // Slightly taper stream as gravity accelerates downward
-    const r = radius * (1.06 - frac * 0.22);
+    // Faster falling sections narrow. Small moving necks and a rounded leading
+    // drop break the uniform silhouette without a texture or particle emitter.
+    const speed = Math.sqrt(1+7*u*u);
+    const pulse = 1+.095*Math.sin(21*u-32*age)+.036*Math.cos(47*u-58*age);
+    const tip = headT<1 ? 1+.52*Math.exp(-((frac-.95)**2)*300) : 1;
+    const taper = (tailT>0 ? Math.min(1,frac*14) : 1)*(headT<1 ? Math.min(1,(1-frac)*24) : 1);
+    const r = radius*1.18*pulse*tip*taper/Math.sqrt(speed);
     for (let j = 0; j <= POUR_RADIAL; j++) {
       const ang = (j / POUR_RADIAL) * Math.PI * 2;
       const ca = Math.cos(ang);
@@ -413,6 +421,10 @@ export class MixologyRenderer3D {
   private revealLight?: THREE.SpotLight;
   private liquidBacklight?: THREE.PointLight;
   private shakerLiquidMesh?: THREE.Mesh;
+  private shakerLevel = .08;
+  private shakerMl = 0;
+  private readonly stopper = new THREE.Group();
+  private shakeWeight = 0;
   private shakerCapMesh?: THREE.Mesh;
 
   private readonly bubbleData: BubbleParticle[] = [];
@@ -470,6 +482,7 @@ export class MixologyRenderer3D {
     uMaxHeight: { value: number };
   };
 
+  private sharedPreview = false;
   private drinkVisible = false;
   private closeUpZoom = false;
   private readonly framing: OrbitFraming;
@@ -649,10 +662,8 @@ export class MixologyRenderer3D {
     this.resize();
     this.resetCamera();
 
-    this.rafId = requestAnimationFrame((time) => {
-      this.animate(time);
-      void this.loadTripoBarModels();
-    });
+    void this.loadTripoBarModels();
+    this.rafId = requestAnimationFrame(time=>this.animate(time));
   }
 
   onEnvironmentReady(cb: () => void): void {
@@ -709,7 +720,9 @@ export class MixologyRenderer3D {
     // Near the rim, leave room for the top toolbar without changing the user's zoom.
     const near = 1-THREE.MathUtils.smoothstep(this.controls.getDistance(),3.8,6.1);
     const shift = this.framing.shift*(width/height < .85 ? 1-.62*near : 1);
-    if (shift > .0001) {
+    if (this.sharedPreview && width/height >= 1.05) {
+      this.camera.setViewOffset(width,height,-width*.166,0,width,height);
+    } else if (shift > .0001) {
       this.camera.setViewOffset(width,height,0,height*shift,width,height);
     } else {
       this.camera.clearViewOffset();
@@ -719,11 +732,43 @@ export class MixologyRenderer3D {
 
   private frameDrink(distance?: number, seconds = .38): void {
     const portrait = this.camera.aspect < .85;
-    const shift = this.revealMode ? (portrait ? .068 : .025)
+    const shift = this.sharedPreview ? (this.camera.aspect < 1.05 ? .205 : 0)
+      : this.revealMode ? (portrait ? .068 : .025)
       : portrait ? (this.closeUpZoom ? .115 : .135) : .055;
     const y = this.vesselMode === 'shaker' ? 1.55*DRINK_RIG_SCALE : this.getGlassBodyCenterY();
     this.framing.move({ y, z:0, shift, distance }, this.motionPreference.matches ? 0 : seconds);
     this.updateCameraViewOffset();
+  }
+
+  setSharedPreview(enabled:boolean) {
+    if (this.sharedPreview === enabled) return;
+    this.sharedPreview = enabled;
+    if (this.drinkVisible) this.frameDrink(this.framing.destinationDistance);
+  }
+
+  // Imported and preset drinks are completed servings. Settle before the first
+  // draw, without playing any of the live preparation gestures or impact sounds.
+  presentServing(snapshot: EngineSnapshot) {
+    this.cancelPourEffects(snapshot.vesselMode);
+    this.syncFromSnapshot(snapshot);
+    this.currentFillRatio = this.targetFillRatio;
+    this.currentFoamLevel = this.targetFoamLevel;
+    this.fluidAnim = undefined;
+    this.liquidUniforms.uFluidProgress.value = 1;
+    this.liquidUniforms.uFluidMode.value = 0;
+    this.liquidUniforms.uPropagation.value = this.swirlEnergy = 0;
+    this.liftAge = 1;
+    this.currentFluidBins = this.targetFluidBins;
+    this.captureEndpointColors(this.targetFluidBins,this.targetFluidBins);
+    this.applyFluidVisualTints(1,this.liquidUniforms.uBlendedColor.value,snapshot.fillRatio,snapshot.foamColor);
+    this.repositionActiveGarnishes();
+    this.rebuildIce(snapshot.iceType,false);
+    const cb = this.onIceLandCallback;
+    this.onIceLandCallback = undefined;
+    const fill = this.getEffectiveFillRatio();
+    for(let i=0;i<100;i++) this.stepIcePhysics(1/60,fill);
+    this.onIceLandCallback = cb;
+    this.updateDynamicParts(0);
   }
 
   setDrinkVisible(visible: boolean, slideIn = false): void {
@@ -761,7 +806,13 @@ export class MixologyRenderer3D {
     const changed = this.vesselMode !== mode;
     this.vesselMode = mode;
     if (!this.drinkVisible) return;
-    if (changed) this.frameDrink(this.framing.destinationDistance);
+    if (changed) {
+      this.shakingActive = false;
+      this.shakeWeight = 0;
+      this.frameDrink(this.framing.destinationDistance);
+      this.endStreams();
+      if (mode==='shaker') this.shakerPourBackAnim = undefined;
+    }
     if (mode === 'shaker') {
       this.glassTargetX = -6.2;
       this.shakerGroup.visible = true;
@@ -775,6 +826,7 @@ export class MixologyRenderer3D {
   }
 
   setShakingActive(active: boolean, intensity = 1): void {
+    if (active && !this.shakingActive) this.endStreams();
     this.shakingActive = active;
     this.shakeIntensity = Math.max(0.4, Math.min(2.2, intensity));
   }
@@ -788,9 +840,12 @@ export class MixologyRenderer3D {
     this.currentMixFactor = 1;
     this.targetMixFactor = 1;
     this.swirlEnergy = 0.85;
+    this.glassCurrentX = -6.2;
+    this.shakerGroup.rotation.set(0,0,0);
+    this.shakeWeight = 0;
     this.shakerPourBackAnim = {
       age: 0,
-      duration: 1.35,
+      duration: 1.85,
       color,
       ml, pouredStream: false
     };
@@ -838,14 +893,20 @@ export class MixologyRenderer3D {
     this.controls.update();
   }
 
-  cancelPourEffects(mode: VesselMode): void {
+  private endStreams() {
     for (const effect of [...this.activePours, ...this.ripples]) {
       this.effects.remove(effect.mesh);
       disposeObject3D(effect.mesh);
     }
     this.activePours = [];
     this.ripples = [];
-    this.shakerPourBackAnim = this.jiggerAnim = undefined;
+    this.jiggerAnim = undefined;
+    this.jiggerGroup.visible = this.barspoonGroup.visible = false;
+  }
+
+  cancelPourEffects(mode: VesselMode): void {
+    this.endStreams();
+    this.shakerPourBackAnim = undefined;
     this.shakerGroup.visible = this.jiggerGroup.visible = this.barspoonGroup.visible = false;
     this.shakingActive = false;
     this.setVesselMode(mode);
@@ -964,7 +1025,7 @@ export class MixologyRenderer3D {
                   : 0;
         const stream = [...this.activePours].reverse().find(p => p.target === 'glass');
         const delay = kind === 'stir' ? .06 : !actionAdded ? 0
-          : this.shakerPourBackAnim ? .47 : (stream?.duration ?? 0)*.18;
+          : this.shakerPourBackAnim ? .85 : (stream?.duration ?? 0)*.18;
         const duration =
           kind === 'pour-heavy'
             ? 2.45
@@ -2194,8 +2255,7 @@ export class MixologyRenderer3D {
 
   /**
    * Realistic dynamic parabolic pour stream from tilted jigger lip into liquid surface.
-   * For sparkling/carbonated mixers poured into the glass, lowers the 3D barspoon
-   * so liquid glides gently down the spoon shaft to preserve effervescence!
+   * Sparkling mixers enter off-centre for a gentler pour.
    */
   triggerPourEffect(color: string, ml = 30, target: VesselMode = 'glass', sparkle = false): void {
     const duration = ml <= 2 ? .36 : ml >= 45 ? 1.05 : ml >= 25 ? 0.88 : 0.72;
@@ -2203,6 +2263,11 @@ export class MixologyRenderer3D {
       this.swirlEnergy = Math.max(this.swirlEnergy, 0.35);
     }
 
+    // A single measure cannot feed two streams at once. A new tap settles the
+    // previous dose and retires its geometry before taking over the measure.
+    if (this.activePours.length || this.shakerPourBackAnim) this.cancelPourEffects(target);
+    if (this.shakingActive) this.shakingActive = false;
+    if (target==='shaker') this.shakeWeight = 0;
     this.jiggerGroup.visible = true;
     this.jiggerAnim = {
       age: 0,
@@ -2212,16 +2277,16 @@ export class MixologyRenderer3D {
       target
     };
 
-    if (sparkle && target === 'glass') {
-      this.barspoonGroup.visible = true;
-    }
+
 
     const streamMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color),
       roughness: 0.08,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.88,
+      opacity: .86,
+      envMapIntensity: 2.4,
+      specularIntensity: 1.4,
       depthWrite: false
     });
     const streamMesh = new THREE.Mesh(createReusablePourGeometry(), streamMat);
@@ -2682,8 +2747,8 @@ export class MixologyRenderer3D {
     });
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6b450, metalness: 0.9, roughness: 0.18 });
 
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.68, 2.35, 48), steelMat);
-    body.position.y = 1.18;
+    const profile = [[0,0],[.65,0],[.68,.03],[.95,2.35],[.9,2.35],[.63,.08],[0,.08]];
+    const body = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),48),steelMat);
     this.shakerGroup.add(body);
 
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.032, 12, 48), brassMat);
@@ -2700,7 +2765,7 @@ export class MixologyRenderer3D {
       emissiveIntensity: 0.38
     });
     this.shakerLiquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.96, 0.72, 1.9, 24, 1, true, -0.32, 0.64),
+      new THREE.CylinderGeometry(1,1,.035,40),
       windowMat
     );
     this.shakerLiquidMesh.position.y = 1.15;
@@ -2713,10 +2778,14 @@ export class MixologyRenderer3D {
     shoulder.position.y = 2.6;
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.44, 36), brassMat);
     cap.position.y = 3.04;
-    capGroup.add(shoulder, cap);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(.19,.33,.14,32,1,true),brassMat);
+    neck.position.y=2.91;
+    this.stopper.add(cap);
+    capGroup.add(shoulder,neck,this.stopper);
     this.shakerCapMesh = new THREE.Mesh();
     this.shakerCapMesh.add(capGroup);
     this.shakerGroup.add(this.shakerCapMesh);
+    this.shakerCapMesh.visible = false;
 
     this.shakerGroup.position.x = this.shakerCurrentX;
   }
@@ -2839,15 +2908,13 @@ export class MixologyRenderer3D {
 
   private updateShakerLiquid(snapshot: EngineSnapshot): void {
     if (!this.shakerLiquidMesh) return;
-    if (!snapshot.shakerItems.length || snapshot.shakerVol <= 0) {
+    this.shakerMl = snapshot.shakerVol;
+    if (!snapshot.shakerItems.length || !snapshot.shakerVol) {
       this.shakerLiquidMesh.visible = false;
+      this.shakerLevel = .08;
       return;
     }
     this.shakerLiquidMesh.visible = true;
-    const ratio = Math.min(1, snapshot.shakerVol / snapshot.maxVolumeMl);
-    this.shakerLiquidMesh.scale.y = Math.max(0.08, ratio);
-    this.shakerLiquidMesh.position.y = 0.25 + (1.9 * this.shakerLiquidMesh.scale.y) / 2;
-
     const blended = computeOpticalBlendColor(snapshot.shakerItems, snapshot.shakerVol, true);
     const mat = this.shakerLiquidMesh.material as THREE.MeshPhysicalMaterial;
     mat.color.copy(blended);
@@ -3241,7 +3308,8 @@ export class MixologyRenderer3D {
     // Smooth horizontal vessel sliding + physical glass drag-spin coasting
     if (this.drinkVisible) {
       const prevX = this.glassCurrentX;
-      this.glassCurrentX += (this.glassTargetX - this.glassCurrentX) * (this.motionPreference.matches ? 1 : 1-Math.exp(-10*dt));
+      const holdGlass = this.shakerPourBackAnim && this.shakerPourBackAnim.age < .34;
+      if(!holdGlass) this.glassCurrentX += (this.glassTargetX - this.glassCurrentX) * (this.motionPreference.matches ? 1 : 1-Math.exp(-10*dt));
       this.cocktailGroup.position.x = this.glassCurrentX;
       const instantVel = (this.glassCurrentX - prevX) / Math.max(0.008, dt);
 
@@ -3269,41 +3337,31 @@ export class MixologyRenderer3D {
       }
     }
 
-    if (this.shakingActive && this.shakerGroup.visible) {
-      const f = this.elapsed * 24;
-      const amp = 0.26 * this.shakeIntensity;
-      this.shakerGroup.position.y = 0.42 + Math.sin(f) * amp;
-      this.shakerGroup.rotation.z = 0.42 + Math.cos(f) * 0.22 * this.shakeIntensity;
-      this.shakerGroup.rotation.x = Math.sin(f * 0.8) * 0.14;
-      if (this.shakerCapMesh) this.shakerCapMesh.position.y = 0;
-    } else if (!this.shakerPourBackAnim && this.shakerGroup.visible) {
-      this.shakerGroup.position.y += (0 - this.shakerGroup.position.y) * 0.18;
-      this.shakerGroup.rotation.z += (0 - this.shakerGroup.rotation.z) * 0.18;
-      this.shakerGroup.rotation.x += (0 - this.shakerGroup.rotation.x) * 0.18;
-      if (this.shakerCapMesh) {
-        const capLift = this.jiggerAnim ? 0.55 : 0;
-        this.shakerCapMesh.position.y += (capLift - this.shakerCapMesh.position.y) * 0.16;
-      }
+    const back = this.shakerPourBackAnim;
+    const lidOn = !!back || this.shakingActive || this.shakeWeight>.05;
+    if (this.shakerCapMesh) this.shakerCapMesh.visible = lidOn;
+    this.stopper.visible = !back || back.age < .32;
+    if (this.shakerGroup.visible && !back) {
+      this.shakeWeight += ((this.shakingActive ? 1 : 0)-this.shakeWeight)*(1-Math.exp(-16*dt));
+      const t = this.elapsed*22;
+      const amp = this.shakeWeight*Math.min(1.4,this.shakeIntensity)*(this.motionPreference.matches ? .25 : 1);
+      this.shakerGroup.position.y = amp*(.54+.19*Math.sin(t));
+      this.shakerGroup.rotation.set(amp*.08*Math.sin(t),0,amp*(.26+.13*Math.cos(t)));
+      const pending = this.activePours.reduce((v,p)=>p.target==='shaker' ? v+p.ml*(1-deliveredFraction(p.age/p.duration)) : v,0);
+      this.shakerLevel = .09+1.98*Math.max(0,this.shakerMl-pending)/300;
+      const radius = .61+.118*this.shakerLevel;
+      this.shakerLiquidMesh!.position.y = this.shakerLevel;
+      this.shakerLiquidMesh!.scale.set(radius,1,radius);
     }
 
-    if (this.shakerPourBackAnim) {
-      const anim = this.shakerPourBackAnim;
+    if (back) {
+      const anim = back;
       anim.age += dt;
-      const p = Math.min(1, anim.age / anim.duration);
-      const rimY = this.activeGlassSpec.rimY;
-      const rimR = this.activeGlassSpec.rimRadius;
-
-      if (p < 0.25) {
-        const t = THREE.MathUtils.smoothstep(p,0,.25);
-        this.shakerGroup.position.set(
-          THREE.MathUtils.lerp(0, rimR + 0.95, t),
-          THREE.MathUtils.lerp(0, rimY + 0.8, t),
-          0
-        );
-        this.shakerGroup.rotation.z = THREE.MathUtils.lerp(0, 1.92, t);
-      } else if (p < 0.78) {
-        this.shakerGroup.position.set(rimR + 0.95, rimY + 0.8 + Math.sin(p * 18) * 0.04, 0);
-        this.shakerGroup.rotation.z = 1.92;
+      const p = Math.min(1,anim.age/anim.duration);
+      const pose = strainPose(p,this.activeGlassSpec.rimY,this.activeGlassSpec.rimRadius);
+      this.shakerGroup.position.set(pose.x,pose.y,0);
+      this.shakerGroup.rotation.set(0,0,pose.angle);
+      if (p>=.39 && p<.8) {
         if (!anim.pouredStream) {
           anim.pouredStream = true;
 
@@ -3323,22 +3381,13 @@ export class MixologyRenderer3D {
             sparkle: false,
             target: 'glass',
             age: 0,
-            duration: 0.72,
+            duration: .72, strain:true,
             ml: anim.ml,
             impulsedIce: false,
             rippled: false
           });
         }
-      } else {
-        const t = THREE.MathUtils.smoothstep(p,.78,1);
-        this.shakerGroup.position.set(
-          THREE.MathUtils.lerp(rimR + 0.95, 6.5, t),
-          THREE.MathUtils.lerp(rimY + 0.8, 0, t),
-          0
-        );
-        this.shakerGroup.rotation.z = THREE.MathUtils.lerp(1.92, 0, t);
       }
-
       if (p >= 1) {
         this.shakerPourBackAnim = undefined;
         this.shakerCurrentX = 6.5;
@@ -3366,25 +3415,19 @@ export class MixologyRenderer3D {
       const j = this.jiggerAnim;
       j.age += dt;
       const p = Math.min(1, j.age / j.duration);
-      const rimY = j.target === 'shaker' ? 2.9 : spec.rimY;
-      const rimR = j.target === 'shaker' ? 0.95 : spec.rimRadius;
-
-      const enter = Math.min(1, p / 0.16);
-      const exit = p > 0.82 ? (p - 0.82) / 0.18 : 0;
-      const tilt = p < 0.16 ? enter * 1.42 : p < 0.82 ? 1.42 : (1 - exit) * 1.42;
-      const hoverX = rimR + 0.68 + exit * 0.9;
-      const hoverY = rimY + 1.05 + (1 - enter) * 0.6 + exit * 0.7;
-
-      this.jiggerGroup.position.set(hoverX, hoverY, 0.1);
-      this.jiggerGroup.rotation.set(0, 0, tilt);
-
-      // For sparkling mixers: gracefully insert barspoon vertically along inner wall so liquid slides down spoon shaft
-      if (j.sparkle && !(this.cocktailGroup.userData.anim)) {
-        const spoonDrop = p < 0.16 ? (1 - enter) * 1.4 : p > 0.82 ? exit * 1.6 : 0;
-        const spoonX = THREE.MathUtils.lerp(spec.bottomRadius,spec.topRadius,this.getEffectiveFillRatio()) * 0.52;
-        this.barspoonGroup.position.set(spoonX, spec.liquidBottomY + 0.22 + spoonDrop, 0.06);
-        this.barspoonGroup.rotation.set(0, 0, -0.1);
-      }
+      const tin = j.target === 'shaker';
+      const rimY = tin ? 2.35 : spec.rimY;
+      const rimR = tin ? .9 : spec.rimRadius;
+      const center = tin ? this.shakerGroup.position.x : this.glassCurrentX;
+      const enter = THREE.MathUtils.smoothstep(p,0,.12);
+      const exit = THREE.MathUtils.smoothstep(p,.79,1);
+      const tilt = enter*(1-exit)*1.62;
+      const lift = (1-enter+exit)*.5;
+      // Pivot the measure on its leading rim, local (-.32,.54,0).
+      this.jiggerGroup.position.set(center+rimR*.53+.32*Math.cos(tilt)+.54*Math.sin(tilt),
+        rimY+.82+lift+.32*Math.sin(tilt)-.54*Math.cos(tilt),0);
+      this.jiggerGroup.rotation.set(0,0,tilt);
+      if (j.sparkle && !this.cocktailGroup.userData.anim) this.barspoonGroup.visible = false;
 
       if (p >= 1) {
         const wasSparkle = j.sparkle;
@@ -3409,43 +3452,47 @@ export class MixologyRenderer3D {
         return false;
       }
 
-      const rimY = pour.target === 'shaker' ? 2.9 : spec.rimY;
-      const rimR = pour.target === 'shaker' ? 0.95 : spec.rimRadius;
-      const targetY = pour.target === 'shaker' ? 2.4 : liveSurfaceY;
-
-      // Start from exact tilted jigger lip (well above rim!)
-      const lipPos = new THREE.Vector3(rimR + 0.28, rimY + 0.98, 0.1);
-      let fullCurve: THREE.Curve<THREE.Vector3>;
-
-      if (pour.sparkle) {
-        // Sparkling mixer runs from jigger lip onto barspoon shaft and glides cleanly down into the liquid
-        const spoonX = THREE.MathUtils.lerp(spec.bottomRadius,spec.topRadius,effectiveFill) * 0.52;
-        const spoonCatch = new THREE.Vector3(spoonX + 0.08, rimY + 0.32, 0.07);
-        const spoonGuide = new THREE.Vector3(spoonX + 0.02, Math.max(targetY + 0.1, (rimY + targetY) * 0.5), 0.06);
-        const entryPt = new THREE.Vector3(spoonX - 0.04, targetY, 0.05);
-        fullCurve = new THREE.CatmullRomCurve3([lipPos, spoonCatch, spoonGuide, entryPt]);
-      } else {
-        // Smooth gravity parabola from lip cleanly into center of liquid without touching glass wall
-        const ctrl = new THREE.Vector3(rimR * 0.36, rimY + 0.58, 0.06);
-        const entryPt = new THREE.Vector3(0, targetY, 0);
-        fullCurve = new THREE.QuadraticBezierCurve3(lipPos, ctrl, entryPt);
+      const tin = pour.target === 'shaker';
+      const center = tin ? this.shakerGroup.position.x : this.glassCurrentX;
+      const targetY = tin ? this.shakerLevel : liveSurfaceY;
+      const outlet = pour.strain ? this.shakerGroup : this.jiggerGroup;
+      const lipPos = (pour.strain ? new THREE.Vector3(0,2.98,0) : new THREE.Vector3(-.32,.54,0))
+        .applyQuaternion(outlet.quaternion).add(outlet.position);
+      // After detachment the tail follows its launch trajectory, not the withdrawing measure.
+      if (!pour.strain && p>.79) {
+        lipPos.set(center+(tin ? .9 : spec.rimRadius)*.53,(tin ? 2.35 : spec.rimY)+.82,0);
       }
+      const offset = pour.sparkle ? .48*THREE.MathUtils.lerp(spec.bottomRadius,spec.topRadius,effectiveFill) : 0;
+      const fullCurve = pourPath(lipPos,center,targetY,offset);
+      let end = 1;
+      // Terminate the jet on the first exposed ice surface.
+      if (!tin && this.iceBodies.length) {
+        const point = new THREE.Vector3();
+        for(let i=1;i<=40;i++){
+          fullCurve.getPoint(i/40,point);
+          point.x -= center;
+          point.applyAxisAngle(THREE.Object3D.DEFAULT_UP,-this.cocktailGroup.rotation.y);
+          if(this.iceBodies.some(body=>body.landed && point.distanceToSquared(body.pos)<(body.radius*(body.uprightLock ? .76 : .88))**2)){
+            end=i/40;
+            break;
+          }
+        }
+      }
+      const headT = Math.min(end,Math.max(0,(p-.09)/.09));
+      const tailT = p>.78 ? (p-.78)/.22 : 0;
 
-      const headT = Math.min(1, p / 0.18);
-      const tailT = p > 0.78 ? (p - 0.78) / 0.22 : 0;
-
-      if (headT >= 0.92 && !pour.impulsedIce && pour.target === 'glass') {
+      if (headT >= end*.99 && !pour.impulsedIce && pour.target === 'glass') {
         pour.impulsedIce = true;
         this.applyPourImpulseToIce(pour.ml, pour.sparkle);
       }
-      if (headT >= 0.92 && !pour.rippled && pour.target === 'glass') {
+      if (headT >= end*.99 && !pour.rippled && pour.target === 'glass') {
         pour.rippled = true;
         const rippleMesh = new THREE.Mesh(
           new THREE.RingGeometry(0.08, 0.16, 32),
           new THREE.MeshBasicMaterial({ color: pour.color, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
         );
         rippleMesh.rotation.x = -Math.PI / 2;
-        rippleMesh.position.set(pour.sparkle ? THREE.MathUtils.lerp(spec.bottomRadius,spec.topRadius,effectiveFill)*.52-.04 : 0, targetY + 0.02, 0.05);
+        rippleMesh.position.set(center+offset,targetY+.02,0);
         this.effects.add(rippleMesh);
         rippleMesh.userData.strength = Math.min(1, Math.sqrt(pour.ml/30));
         this.ripples.push({ mesh: rippleMesh, age: 0, life: 0.78 });
@@ -3453,7 +3500,7 @@ export class MixologyRenderer3D {
 
       if (headT - tailT > 0.04) {
         const radius = Math.min(.052, .009 + .005*Math.sqrt(pour.ml)) * (pour.sparkle ? 0.82 : 1.0);
-        updateReusablePourGeometry(pour.mesh.geometry, fullCurve, tailT, headT, radius);
+        updateReusablePourGeometry(pour.mesh.geometry, fullCurve, tailT, headT, radius, pour.age);
         pour.mesh.visible = true;
       } else {
         pour.mesh.visible = false;

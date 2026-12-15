@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
+    "qrcode-generator": "^2.0.4",
     "three": "^0.171.0"
   },
   "devDependencies": {
