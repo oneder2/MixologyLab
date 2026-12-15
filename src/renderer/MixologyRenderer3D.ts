@@ -1,5 +1,5 @@
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
-import { attachFrost } from './glassFrost';
+import { addGlassFinish } from './glassFrost';
 import { pourPath, strainPose } from './pourPath';
 import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -259,7 +259,7 @@ function createGlassPatternTextures(pattern: GlassPattern): {
       const u = x / size;
       let h = 0;
       if (pattern === 'vertical-ribs') {
-        const flute = Math.abs(Math.cos(u * Math.PI * 28));
+        const flute = Math.abs(Math.cos(u * Math.PI * 24));
         const bodyMask = Math.min(1, Math.sin(Math.min(0.96, Math.max(0.04, v)) * Math.PI) * 1.8);
         h = Math.pow(flute, 0.68) * bodyMask;
       } else if (pattern === 'diamond-cut') {
@@ -307,7 +307,7 @@ function createGlassPatternTextures(pattern: GlassPattern): {
   const normalMap = new THREE.CanvasTexture(canvas);
   normalMap.wrapS = THREE.RepeatWrapping;
   normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(2, 1.25);
+  normalMap.repeat.set(1, 1);
   return { normalMap };
 }
 
@@ -400,6 +400,7 @@ export class MixologyRenderer3D {
   private readonly frost = { value: 0 };
   private readonly touch = matchMedia('(pointer: coarse)').matches;
   private glassMesh?: THREE.Mesh;
+  private updateFinish?: ReturnType<typeof addGlassFinish>;
   private crystalBaseMesh?: THREE.Mesh;
   private causticDisc?: THREE.Mesh;
   private liquidMesh?: THREE.Mesh;
@@ -1236,8 +1237,8 @@ export class MixologyRenderer3D {
       side: THREE.FrontSide,
       depthWrite: false
     });
-    attachFrost(glassMat, spec, this.frost);
     this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
+    this.updateFinish = addGlassFinish(this.glassMesh, spec, this.frost);
     this.glassMesh.renderOrder = 6;
     this.cocktailGroup.add(this.glassMesh);
     // A narrow highlight keeps the lip readable against the bottle shelf.
@@ -1633,6 +1634,7 @@ export class MixologyRenderer3D {
           ? 0.82
           : 0;
 
+    this.updateFinish?.(pattern,cached.normalMap);
     mat.normalMap = cached.normalMap ?? null;
     mat.normalScale.setScalar(scaleVal * .48);
 
