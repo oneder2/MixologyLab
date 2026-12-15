@@ -48,3 +48,21 @@ it('delays the level rise until the jet hits and never overshoots', () => {
   expect(deliveredFraction(.59)).toBeCloseTo(.5);
   expect(deliveredFraction(1.1)).toBe(1);
 });
+
+it('keeps similar juices distinct outside the interface even after split measures', () => {
+  const orange = pour('orange-juice',60);
+  const berry = pour('cranberry',60);
+  const half = pour('cranberry',30);
+  for (const bins of [column(orange,berry),column(berry,orange),column(orange,half,half)]) {
+    expect(bins[24].density-bins[103].density).toBeGreaterThan(.008);
+    expect(bins[63].density).toBeGreaterThan(1.041);
+    expect(bins[63].density).toBeLessThan(1.049);
+  }
+});
+
+it('keeps previously stirred ingredients together under a fresh float', () => {
+  const a = pour('grenadine',50), b = pour('orange-juice',50);
+  const bins = column(a,b,stir,pour('gin',40));
+  expect(bins[0].density-bins[70].density).toBeLessThan(.005);
+  expect(bins.at(-1)?.density).toBeCloseTo(.94);
+});

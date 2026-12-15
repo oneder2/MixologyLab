@@ -2,6 +2,7 @@ import { pourPath, strainPose } from './pourPath';
 import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
+import { opticalProfile } from './fluidOptics';
 import { liquidHeight } from './liquidHeight';
 import { RenderBudget } from './RenderBudget';
 import * as THREE from 'three';
@@ -913,13 +914,15 @@ export class MixologyRenderer3D {
   }
 
   syncFromSnapshot(snapshot: EngineSnapshot): void {
-    if (snapshot.glassType !== this.activeGlassSpec.id) {
+    const glassChanged = snapshot.glassType !== this.activeGlassSpec.id;
+    if (glassChanged) {
       this.rebuildGlass(snapshot.glassType, true);
     }
     if (snapshot.glassPattern !== this.activeGlassPattern) {
       this.applyGlassPattern(snapshot.glassPattern);
     }
-    if (snapshot.iceType !== this.activeIceType) {
+    const iceChanged = snapshot.iceType !== this.activeIceType;
+    if (iceChanged) {
       this.rebuildIce(snapshot.iceType, true);
     }
     this.iceTempered = snapshot.iceTempered;
@@ -928,6 +931,7 @@ export class MixologyRenderer3D {
     this.updateShakerLiquid(snapshot);
 
     if (!snapshot.totalVol) this.currentFillRatio = 0;
+    const previousFill = this.targetFillRatio;
     this.targetFillRatio = snapshot.fillRatio;
     this.hasSparkle = snapshot.hasSparkle;
     this.targetFoamLevel = snapshot.foam;
@@ -980,10 +984,7 @@ export class MixologyRenderer3D {
         this.startFluidBins = nextTargetBins.map((b) => ({ ...b }));
         this.targetFluidBins = nextTargetBins.map((b) => ({ ...b }));
         this.fluidAnim = undefined;
-        writePremultipliedFluidBins(this.targetFluidBins, this.fluidStartData);
-        writePremultipliedFluidBins(this.targetFluidBins, this.fluidProfileData);
-        this.fluidStartTex.needsUpdate = true;
-        this.fluidProfileTex.needsUpdate = true;
+
         this.liquidUniforms.uFluidProgress.value = 1;
         this.liquidUniforms.uFluidMode.value = 0;
         this.liquidUniforms.uPropagation.value = 0;
@@ -1005,11 +1006,6 @@ export class MixologyRenderer3D {
         this.targetFluidBins = nextTargetBins.map((b) => ({ ...b }));
         this.currentFluidBins = this.targetFluidBins;
 
-        // Interpolate these two profiles in the shader until the next action.
-        writePremultipliedFluidBins(this.startFluidBins, this.fluidStartData);
-        writePremultipliedFluidBins(this.targetFluidBins, this.fluidProfileData);
-        this.fluidStartTex.needsUpdate = true;
-        this.fluidProfileTex.needsUpdate = true;
         this.captureEndpointColors(this.startFluidBins, this.targetFluidBins);
 
         const kind: FluidTransitionMeta['kind'] = actionAdded ? lastTransition.kind : 'instant';
@@ -1065,10 +1061,12 @@ export class MixologyRenderer3D {
         this.applyFluidVisualTints(0, blended, snapshot.fillRatio, snapshot.foamColor);
       }
 
+      this.uploadProfiles(previousFill || snapshot.fillRatio, snapshot.fillRatio);
       this.lastActionsSignature = actionsSig;
       this.lastActionsCount = snapshot.actions.length;
       this.lastTotalVol = snapshot.totalVol;
     } else {
+      if (glassChanged || iceChanged) this.uploadProfiles(this.currentFillRatio, snapshot.fillRatio);
       this.applyFluidVisualTints(
         this.liquidUniforms.uFluidProgress.value,
         blended,
@@ -1076,6 +1074,18 @@ export class MixologyRenderer3D {
         snapshot.foamColor
       );
     }
+  }
+
+  private uploadProfiles(startFill: number, targetFill: number) {
+    const { bottomRadius, topRadius } = this.activeGlassSpec;
+    const bake = (bins: FluidBin[], fill: number) => {
+      const h = this.fillHeight(fill, 1);
+      return opticalProfile(bins, bottomRadius, THREE.MathUtils.lerp(bottomRadius,topRadius,h));
+    };
+    writePremultipliedFluidBins(bake(this.startFluidBins,startFill), this.fluidStartData);
+    writePremultipliedFluidBins(bake(this.targetFluidBins,targetFill), this.fluidProfileData);
+    this.fluidStartTex.needsUpdate = true;
+    this.fluidProfileTex.needsUpdate = true;
   }
 
   private captureEndpointColors(startBins: readonly FluidBin[], targetBins: readonly FluidBin[]): void {
@@ -1152,7 +1162,10 @@ export class MixologyRenderer3D {
             : anim.kind === 'pour-light'
               ? 0.42
               : 0.32;
-    this.liquidUniforms.uPropagation.value = Math.sin(rawP * Math.PI) * propAmp;
+    const pouring = anim.kind.startsWith('pour-');
+    const strength = pouring ? Math.min(1, 6*anim.newCount/FLUID_BINS) : 1;
+    const decay = pouring ? (1 - rawP) ** 2 * 6.75 * rawP : Math.sin(rawP * Math.PI);
+    this.liquidUniforms.uPropagation.value = strength * decay * propAmp;
 
     this.applyFluidVisualTints(rawP, anim.blendedTarget, anim.fillRatio);
 
@@ -1351,27 +1364,27 @@ export class MixologyRenderer3D {
           return (n1 + n2 + n3) * 0.58;
         }
 
-        vec4 sampleProfileSoft(sampler2D tex, float y, float tap) {
-          vec4 c = texture2D(tex, vec2(0.5, y));
-          vec4 u = texture2D(tex, vec2(0.5, clamp(y + tap, 0.005, 0.995)));
-          vec4 d = texture2D(tex, vec2(0.5, clamp(y - tap, 0.005, 0.995)));
-          return c * 0.60 + (u + d) * 0.20;
-        }
-
         void main() {
           vec3 fCoord = vec3(vLocalPos.x * 1.45, vHeight * 2.6, vLocalPos.z * 1.45);
-          float fbm = fluidFbm(fCoord, uTime * (0.45 + uPropagation * 1.15));
+          // The phase must be continuous even when a new pour interrupts a previous one.
+          float fbm = fluidFbm(fCoord, uTime * .36);
           // Smooth radial mask so top-surface center has zero polar pinching
           float wallMask = smoothstep(0.12, 0.72, vRadial);
 
-          // Resting gentle organic meniscus & convection wisp (0.015), amplified cleanly during fluid flow (+0.042)
-          float plume = fbm * (0.003 + uPropagation * 0.054);
+          float flow = uPropagation;
+          if (uFluidMode > .5 && uFluidMode < 3.5) {
+            float front = mix(1., uSettleNorm, smoothstep(0., .6, uFluidProgress));
+            flow *= smoothstep(front - .16, front + .04, vHeight);
+          }
+          // Pin both endpoints. A small float cannot shake the bottom of the glass.
+          float envelope = smoothstep(0., .12, min(vHeight, 1.-vHeight));
+          float plume = fbm * (.007 + flow * .045) * envelope;
           float phase = vHeight * 10.5 - uTime * 8.5;
-          float swirlWave = (vLocalPos.x * cos(phase) + vLocalPos.z * sin(phase)) * (0.13 * uSwirlEnergy + 0.04 * uPropagation);
+          float swirlWave = (vLocalPos.x * cos(phase) + vLocalPos.z * sin(phase))
+                          * (.13 * uSwirlEnergy + .032 * flow) * envelope;
           float h = clamp(vHeight + plume + swirlWave, 0.005, 0.995);
 
-          float tapOffset = 0.008 + uPropagation * 0.012;
-          vec4 pTarget = sampleProfileSoft(uFluidProfile, h, tapOffset);
+          vec4 pTarget = texture2D(uFluidProfile, vec2(.5,h));
           vec4 premul = pTarget;
 
           // Animate between volume profiles using local surface coordinates.
@@ -1381,7 +1394,7 @@ export class MixologyRenderer3D {
             float injected = smoothstep(0.0, .45, p);
             float stretch = uFluidMode > 0.5 && uFluidMode < 3.5
               ? 1.0 + injected * uNewFrac / max(.001, 1.0-uNewFrac) : 1.0;
-            vec4 pStart = sampleProfileSoft(uFluidStart, min(.995,h*stretch), tapOffset);
+            vec4 pStart = texture2D(uFluidStart, vec2(.5,h*stretch));
             float jet = smoothstep(0.0,.15,p) * min(1.,uNewFrac*12.);
 
             if (uFluidMode > 0.5 && uFluidMode < 1.5) {
@@ -1440,7 +1453,7 @@ export class MixologyRenderer3D {
               float spiralPhase = ang * 2.0 + vHeight * 9.0 - uTime * 9.0 + fbm * 2.5;
               float ribbonArm = mix(0.5, 0.5 + 0.5 * sin(spiralPhase), wallMask);
               float twistShift = sin(spiralPhase) * 0.18 * wallMask * (1.0 - pEase) * sin(p * 3.14159);
-              vec4 pTwistedStart = sampleProfileSoft(uFluidStart, clamp(h + twistShift, 0.005, 0.995), tapOffset * 1.3);
+              vec4 pTwistedStart = texture2D(uFluidStart, vec2(.5,h + twistShift));
               float midDist = abs(vHeight - 0.52);
               float vortexT = smoothstep(midDist * 0.35 + (1.0 - ribbonArm) * 0.22, 0.58 + midDist * 0.40, p);
               premul = mix(pTwistedStart, pTarget, clamp(max(vortexT, smoothstep(0.84, 1.0, p)), 0.0, 1.0));
@@ -1453,7 +1466,7 @@ export class MixologyRenderer3D {
           float baseAlpha = clamp(premul.a, 0.08, 0.94);
           vec3 baseCol = clamp(premul.rgb / max(premul.a, 0.02), 0.0, 1.0);
 
-          // Subtle Beer-Lambert cylindrical absorption: deeper saturated core & richer edges without muddy haze
+          // Estimate optical depth from the local chord through the tapered body.
           vec3 normal = normalize(vNormal);
           vec3 viewDir = normalize(vViewPosition);
           float facing = abs(dot(normal, viewDir));
@@ -1478,10 +1491,13 @@ export class MixologyRenderer3D {
 
           if (vHeight > 0.97) {
             float rimRing = smoothstep(0.74, 0.99, vRadial);
-            col += vec3(0.28, 0.24, 0.18) * rimRing + vec3(0.08) * (1.0 - rimRing);
+            col += mix(vec3(.08), vec3(.28, .24, .18), rimRing) * smoothstep(.97, 1., vHeight);
           }
 
-          float finalAlpha = clamp(baseAlpha + fresnel * 0.14 + specKey * 0.2, 0.24, 0.94);
+          float radius = length(vLocalPos.xz);
+          float path = mix(1., clamp(.66 + .5 * radius * facing, .68, 1.35), wallMask);
+          float attenuation = 1. - pow(1. - baseAlpha, path);
+          float finalAlpha = clamp(attenuation + fresnel * .14 + specKey * .2, .24, .94);
           gl_FragColor = vec4(col, finalAlpha);
         }
       `
@@ -2922,17 +2938,21 @@ export class MixologyRenderer3D {
   }
 
   private getEffectiveFillRatio(): number {
-    if (this.currentFillRatio <= 0.0001) return 0;
+    const settledRatio = this.iceBodies.length
+      ? this.iceBodies.filter((b) => b.landed).length / this.iceBodies.length
+      : 0;
+    return this.fillHeight(this.currentFillRatio, settledRatio);
+  }
+
+  private fillHeight(fill: number, settledRatio: number): number {
+    if (fill <= .0001) return 0;
     // Archimedes liquid displacement when ice sits inside liquid
     const iceBoost = this.activeIceType === 'none'
       ? 0
       : this.activeIceType === 'block' || this.activeIceType === 'sphere'
         ? 0.12
         : 0.07;
-    const settledRatio = this.iceBodies.length
-      ? this.iceBodies.filter((b) => b.landed).length / this.iceBodies.length
-      : 0;
-    const volume = Math.min(0.96, this.currentFillRatio + iceBoost * settledRatio * Math.min(1, this.currentFillRatio * 2.5));
+    const volume = Math.min(0.96, fill + iceBoost * settledRatio * Math.min(1, fill * 2.5));
     return liquidHeight(volume, this.activeGlassSpec.bottomRadius, this.activeGlassSpec.topRadius);
   }
 

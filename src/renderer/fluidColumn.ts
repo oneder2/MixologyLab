@@ -11,6 +11,8 @@ export interface FluidBin {
   density: number;
   viscosity: number;
   aeration: number;
+  haze: number;
+  oil: number;
 }
 
 export interface FluidTransitionMeta {
@@ -30,6 +32,8 @@ export function mixOpticalFluid(x: FluidBin, y: FluidBin, fraction: number): Flu
     r: x.r*p + y.r*(1-p), g: x.g*p + y.g*(1-p), b: x.b*p + y.b*(1-p), a,
     density: x.density*w + y.density*fraction,
     viscosity: x.viscosity*w + y.viscosity*fraction,
+    haze: x.haze*w + y.haze*fraction,
+    oil: x.oil*w + y.oil*fraction,
     aeration: x.aeration*w + y.aeration*fraction
   };
 }
@@ -40,7 +44,7 @@ function fluid(ing: Ingredient): FluidBin {
   return {
     r, g, b, a: Math.min(.94, ing.opacity*.82 + .08 + haze*.3),
     density: ing.density, viscosity: Math.min(1, Math.max(.08, (ing.density-.92)*3 + haze*.5)),
-    aeration: 0
+    haze, oil: ing.id === 'chili-oil' ? 1 : 0, aeration: 0
   };
 }
 
@@ -87,29 +91,29 @@ function pour(bins: FluidBin[], incoming: FluidBin, fraction: number, gentle: bo
   const out = insert(bins, incoming, at, fraction);
   const settleBin = at*(1-fraction);
   const first = Math.floor(settleBin);
-  const impact = (gentle ? .25 : 1)*Math.min(1, fraction*5);
-  // Entrain only the traversed column. Symmetric exchanges keep the integrated
-  // pigment and density unchanged even for a dense syrup crossing lighter liquid.
-  if (kind === 'pour-heavy') {
-    const wake = mean(out, first);
-    const amount = impact * (.42 - .25*incoming.viscosity);
-    for (let i=first;i<out.length;i++) out[i] = mixOpticalFluid(out[i],wake,amount);
-  }
-  if (kind === 'pour-mix') {
-    let start = first;
-    while (start && Math.abs(out[start-1].density-incoming.density) < .036) start--;
-    const zone = mean(out,start);
-    const amount = impact*.83;
-    for (let i=start;i<out.length;i++) out[i] = mixOpticalFluid(out[i],zone,amount);
-  }
-  const rounds = 2 + Math.round(impact * (kind === 'pour-heavy' ? 26 : 10));
-  for (let pass=0;pass<rounds;pass++) {
-    for (let i=Math.max(0,first-12)+(pass%2);i<out.length-1;i+=2) {
-      const x=out[i], y=out[i+1];
-      const k = .35 / (1 + 2*(x.viscosity+y.viscosity) + 14*Math.abs(x.density-y.density));
-      out[i]=mixOpticalFluid(x,y,k);
-      out[i+1]=mixOpticalFluid(y,x,k);
+  // Each pass exchanges equal volumes between neighbours. No flux crosses the
+  // ends of the window. Keep the step below 1/2 to preserve density ordering.
+  const impact = (gentle ? .28 : 1) * Math.min(1, fraction * 4);
+  const end = Math.ceil(settleBin + newCount);
+  const radius = Math.min(14, Math.max(2, Math.ceil(newCount * .35)));
+  const lo = Math.max(0, first - radius);
+  const hi = Math.min(out.length, end + radius);
+  const rounds = 2 + Math.round(impact * (kind === 'pour-mix' ? 24 : kind === 'pour-heavy' ? 12 : 6));
+  for (let pass = 0; pass < rounds; pass++) {
+    for (let i = lo + pass % 2; i < hi - 1; i += 2) {
+      const x = out[i], y = out[i+1];
+      if (x === y) continue;
+      const k = .38 / (1 + .9*(x.viscosity+y.viscosity) + 14*Math.abs(x.density-y.density));
+      out[i] = mixOpticalFluid(x,y,k);
+      out[i+1] = mixOpticalFluid(y,x,k);
     }
+  }
+  // A plunging stream entrains a small fraction of the liquid it crossed.
+  // Limit this separately from diffusion so a dash cannot tint the whole glass.
+  if (kind === 'pour-heavy' && end < out.length) {
+    const wake = mean(out, first);
+    const amount = impact * (.105 - .065*incoming.viscosity);
+    for (let i=first;i<out.length;i++) out[i] = mixOpticalFluid(out[i],wake,amount);
   }
   const lastTransition: FluidTransitionMeta = {kind, injectFluid:incoming, newCount, settleBin};
   return {bins:out, lastTransition};
