@@ -1,0 +1,52 @@
+# Mixology Bar · 3D 自由调酒实验室
+
+[正式站](https://mixology-bar.pages.dev/) · [优化与验收计划](OPTIMIZATION.md)
+
+从首页进入吧台，或从 22 款灵感酒谱中选一杯微调。选杯与纹样、选冰与醒冰、直调与摇和、装饰与拍摄共四步。点击调酒台上方的风味名称查看五维雷达、调酒师点评和用量。收藏画报有黑胶封面、拍立得和酒票三种样式。
+
+酒谱链接使用 `#recipe=MIX-...`，也支持读取 `?recipe=` 和旧版单文件酒谱码。分享的是已回杯的配方，雪克壶内尚未倒出的原料不计入分享码。酒名和署名会随链接传递，编码可读，请避免填写隐私信息。冰块稀释、苦精用量（每次模拟 1 滴，按 1 ml 计算）和酒精度均为游戏估算。
+
+## 复刻度与原创配方
+
+灵感酒谱有 21 款可评分的经典配方和 1 款自由创作。32 款经典酒的风味向量保留作资料，只有本店提供了具体用量、手法和出品标准的配方参与打分。复刻度衡量与这份酒谱的接近程度，不能判断个人口味。点击吧台上方的鉴定结果可以查看配方差异和改法。自由创作保留风味雷达和调酒师手记。
+
+手机点「保存原图」后可长按图片，也可点「下载 PNG」。支持分享文件的浏览器会额外显示「系统分享」。能否直接存入相册取决于浏览器和系统权限。桌面端默认下载 PNG。
+
+## 本地开发
+
+使用 Node.js 22 和 npm，Vite 入口为 `index.html`。原始 `3d.html` 仅作参考。
+
+```sh
+npm ci
+npm run dev
+npm test
+npm run build
+npm run preview
+```
+
+## 目录
+
+- `src/registry` 管理类型、原料、经典酒款、预设和鉴定规则。
+- `src/engine` 负责无 DOM 和 Three.js 依赖的状态、动作历史、风味与配方编码。
+- `src/renderer` 负责 WebGL 场景、液体、冰块、实时分辨率与拍摄。
+- `src/audio` 通过 Web Audio 合成音效与音乐。
+- `src/poster` 生成 SVG 雷达图和高分辨率 PNG。
+- `src/ui` 使用原生 CSS、状态订阅和浏览器分享 API。
+- `public/models` 保存场景模型，生成用参考图保留于 `references`，无需重新生成即可构建。
+
+## Cloudflare Pages
+
+已创建直传项目 `mixology-bar`，生产分支为 `main`。仅上传 `dist/`，无需 Git 仓库或服务端环境变量。用具备 Pages 权限的 Wrangler 账号执行以下命令。预览验收后再运行正式发布。
+
+```sh
+npm test && npm run build
+npx wrangler@4.173.1 pages deploy dist --project-name mixology-bar --branch preview
+node scripts/verify-deployment.mjs https://preview.mixology-bar.pages.dev/
+```
+
+```sh
+npx wrangler@4.173.1 pages deploy dist --project-name mixology-bar --branch main
+node scripts/verify-deployment.mjs
+```
+
+校验脚本会按字节比对构建目录与线上资源。回退时在 Cloudflare Pages 项目的 Deployments 中选择上一个已验证的生产版本并执行 Rollback。

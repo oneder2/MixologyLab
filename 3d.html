@@ -1,0 +1,2231 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 自由调酒实验室 · 3D Mixology Lab</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              emerald: '#10ea60',
+              amber: '#ffbe00',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+            serif: ['"Noto Serif SC"', 'Georgia', 'serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      background-color: #09090b;
+      color: #f4f4f5;
+      overflow-x: hidden;
+    }
+    /* 高对比度暗黑玻璃拟态面板 */
+    .glass-surface {
+      background: rgba(18, 18, 22, 0.78);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.75), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    }
+    .glass-pill {
+      background: rgba(24, 24, 29, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .glass-pill:hover {
+      background: rgba(39, 39, 46, 0.95);
+      border-color: rgba(255, 190, 0, 0.45);
+      transform: translateY(-1px);
+    }
+    .glass-pill:active {
+      transform: scale(0.97);
+    }
+    /* 3D 舞台暗夜吧台径向光晕 */
+    .stage-backdrop {
+      background:
+        radial-gradient(circle at 50% 45%, rgba(255, 190, 0, 0.11) 0%, rgba(16, 234, 96, 0.05) 38%, rgba(9, 9, 11, 0) 72%),
+        linear-gradient(180deg, #09090b 0%, #0d0d11 100%);
+    }
+    /* 隐藏横向滚动条但保持可滑动 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* 精致细滚动条 */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(161, 161, 170, 0.22);
+      border-radius: 9999px;
+    }
+    @keyframes modalPop {
+      from { opacity: 0; transform: scale(0.95) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-modal-pop {
+      animation: modalPop 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-zinc-950 text-zinc-100 selection:bg-[#ffbe00]/30 selection:text-[#ffbe00]">
+
+  <!-- 顶部极简导航栏 -->
+  <header class="w-full z-30 px-3 sm:px-6 py-3 border-b border-white/[0.07] bg-zinc-950/85 backdrop-blur-xl sticky top-0">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <!-- 品牌标识 -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#ffbe00] via-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-[#ffbe00]/20 shrink-0">
+          <svg class="w-5 h-5 text-zinc-950" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3v2.25M14.25 3v2.25M4.5 7.5h15l-6 7.5v5.25m0 0H9.75m4.5 0h3.75" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">3D 自由调酒实验室</h1>
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#10ea60]/15 text-[#10ea60] border border-[#10ea60]/30">
+              v2.0 STUDIO
+            </span>
+          </div>
+          <p class="text-[11px] text-zinc-400 hidden sm:block">模块化解耦架构 · 实时物理液体渲染 · 自由风味炼金</p>
+        </div>
+      </div>
+
+      <!-- 快捷操作区：灵感预设 + 音效开关 + 分享码导入 -->
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
+        <div id="preset-bar" class="flex items-center gap-1.5">
+          <!-- 由 MixologyUI 动态挂载预设按钮 -->
+        </div>
+        <div class="h-5 w-px bg-white/10 mx-0.5 shrink-0"></div>
+        <button id="btn-sound-toggle" class="glass-pill px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-300 flex items-center gap-1.5 shrink-0 cursor-pointer" title="切换 Web Audio 拟真音效">
+          <span id="sound-icon">🔊</span>
+          <span class="hidden md:inline">音效</span>
+        </button>
+        <button id="btn-import-code" class="glass-pill px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-300 flex items-center gap-1.5 shrink-0 cursor-pointer" title="导入酒谱分享码">
+          <span>📥</span>
+          <span class="hidden md:inline">导入酒谱</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主工作台网格 -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-stretch">
+    
+    <!-- 左侧 7 列：3D 沉浸式吧台舞台 + 物理器皿/冰块/装饰控制台 -->
+    <section class="lg:col-span-7 flex flex-col gap-3.5">
+      
+      <!-- 3D 渲染视口容器 -->
+      <div class="relative w-full h-[52vh] min-h-[380px] lg:h-[640px] rounded-3xl overflow-hidden border border-white/[0.08] stage-backdrop shadow-2xl flex flex-col justify-between">
+        
+        <!-- WebGL Canvas 挂载点 -->
+        <div id="canvas-container" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+        <!-- 顶部 HUD：容量/酒精度仪表 + 杯型切换器 -->
+        <div class="relative z-10 p-3.5 sm:p-4 flex flex-wrap items-start justify-between gap-2.5 pointer-events-none">
+          <!-- 实时酒液参数卡片 -->
+          <div class="glass-surface rounded-2xl px-3.5 py-2.5 pointer-events-auto flex items-center gap-3.5 sm:gap-4">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">容量 Volume</div>
+              <div class="text-sm sm:text-base font-bold font-mono text-white mt-0.5">
+                <span id="hud-volume" class="text-[#ffbe00]">0</span><span class="text-xs text-zinc-500 font-normal"> / 300ml</span>
+              </div>
+              <div class="w-20 sm:w-24 h-1.5 bg-zinc-800 rounded-full mt-1.5 overflow-hidden">
+                <div id="hud-volume-bar" class="h-full bg-gradient-to-r from-[#10ea60] to-[#ffbe00] transition-all duration-300" style="width: 0%"></div>
+              </div>
+            </div>
+            <div class="h-8 w-px bg-white/10"></div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">酒精度 ABV</div>
+              <div class="text-sm sm:text-base font-bold font-mono text-[#10ea60] mt-0.5">
+                <span id="hud-abv">0.0</span><span class="text-xs font-normal">%</span>
+              </div>
+              <div id="hud-mode-label" class="text-[10px] text-zinc-400 mt-1">🌈 直调分层</div>
+            </div>
+          </div>
+
+          <!-- 右上角：实时灵魂匹配度预览 + 杯型选择器 -->
+          <div class="flex flex-col items-end gap-2 pointer-events-auto">
+            <!-- 杯型切换器 -->
+            <div id="glassware-selector" class="glass-surface rounded-2xl p-1 flex items-center gap-1">
+              <!-- 由 MixologyUI 渲染 -->
+            </div>
+
+            <!-- 实时相似酒款徽章 -->
+            <div id="hud-live-match" class="glass-surface rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs border border-[#10ea60]/25">
+              <span class="w-2 h-2 rounded-full bg-[#10ea60] animate-pulse"></span>
+              <span class="text-zinc-400">当前风味趋近：</span>
+              <span id="hud-match-name" class="font-bold text-white">等待注入原料</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 中上部浮层：当前配方胶囊条 -->
+        <div class="relative z-10 px-3.5 sm:px-4 pointer-events-none">
+          <div id="hud-recipe-pills" class="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pointer-events-auto">
+            <!-- 由 MixologyUI 渲染 -->
+          </div>
+        </div>
+
+        <!-- 底部动作坞：调制手法（分层/搅拌/摇和）+ 撤销/重置 -->
+        <div class="relative z-10 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <div class="glass-surface rounded-2xl p-1.5 pointer-events-auto flex items-center gap-1.5">
+            <button data-mix-mode="build" class="mix-mode-btn px-3 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
+              <span>🌈</span> 直调分层
+            </button>
+            <button data-mix-mode="stir" class="mix-mode-btn px-3 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
+              <span>🥄</span> 吧勺搅拌
+            </button>
+            <button data-mix-mode="shake" class="mix-mode-btn px-3 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
+              <span>🧊</span> 摇和起泡
+            </button>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-1.5 pointer-events-auto flex items-center gap-1.5">
+            <button id="btn-undo" class="px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-white/10 transition flex items-center gap-1 cursor-pointer" title="撤销上一份">
+              ↩️ <span>撤销</span>
+            </button>
+            <button id="btn-reset" class="px-3 py-2 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/15 transition flex items-center gap-1 cursor-pointer" title="清空酒杯">
+              🗑️ <span>清空</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 冰块与装饰物配置栏 -->
+      <div class="glass-surface rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <!-- 冰块选择 -->
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-xs text-zinc-400 font-semibold mr-1">❄️ 冰型：</span>
+          <div id="ice-selector" class="flex items-center gap-1.5 flex-wrap">
+            <!-- 由 MixologyUI 渲染 -->
+          </div>
+        </div>
+
+        <!-- 杯沿装饰物 -->
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-xs text-zinc-400 font-semibold mr-1">🌿 点缀：</span>
+          <div id="garnish-selector" class="flex items-center gap-1.5 flex-wrap">
+            <!-- 由 MixologyUI 渲染 -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右侧 5 列：原料库 + 实时 5D 风味雷达预览 + 鉴定主按钮 -->
+    <section class="lg:col-span-5 flex flex-col justify-between gap-3.5">
+      
+      <!-- 原料挑选面板 -->
+      <div class="glass-surface rounded-3xl p-4 sm:p-5 flex-1 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+            <span class="text-[#ffbe00]">🧪</span> 自由原料吧台
+          </h2>
+
+          <!-- 单次注入剂量切换器 (15ml / 30ml / 45ml) -->
+          <div class="flex items-center gap-1 bg-zinc-900/90 p-1 rounded-xl border border-white/[0.07]">
+            <span class="text-[10px] text-zinc-400 px-1.5">单次注入:</span>
+            <button data-pour-ml="15" class="pour-ml-btn px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer">15ml</button>
+            <button data-pour-ml="30" class="pour-ml-btn px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer">30ml</button>
+            <button data-pour-ml="45" class="pour-ml-btn px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer">45ml</button>
+          </div>
+        </div>
+
+        <!-- 分类导航 Tabs -->
+        <div id="category-tabs" class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-zinc-900/90 border border-white/[0.06] mb-3.5">
+          <button data-cat="spirits" class="cat-tab-btn py-2 px-2 rounded-xl text-xs font-bold transition cursor-pointer">🥃 六大基酒</button>
+          <button data-cat="liqueurs" class="cat-tab-btn py-2 px-2 rounded-xl text-xs font-bold transition cursor-pointer">🧪 利口酒/糖浆</button>
+          <button data-cat="mixers" class="cat-tab-btn py-2 px-2 rounded-xl text-xs font-bold transition cursor-pointer">🫧 果汁/气泡饮</button>
+        </div>
+
+        <!-- 原料按钮网格 -->
+        <div id="ingredients-grid" class="grid grid-cols-2 gap-2.5 overflow-y-auto pr-1 max-h-[300px] lg:max-h-[330px] content-start">
+          <!-- 由 MixologyUI 动态渲染 -->
+        </div>
+
+        <!-- 底部实时 5D 风味 SVG 雷达迷你看板 -->
+        <div class="mt-4 pt-3.5 border-t border-white/[0.08] grid grid-cols-12 gap-3 items-center">
+          <div class="col-span-5 flex items-center justify-center bg-zinc-900/70 rounded-2xl p-2 border border-white/[0.05]">
+            <div id="live-radar-svg-box" class="w-full max-w-[130px] aspect-square">
+              <!-- 实时 SVG 五维雷达图 -->
+            </div>
+          </div>
+          <div class="col-span-7 flex flex-col justify-between gap-1.5 text-xs">
+            <div class="font-bold text-zinc-200 flex items-center justify-between">
+              <span>📊 实时五维风味光谱</span>
+              <span id="hud-layer-count" class="font-mono text-[11px] text-[#ffbe00]">0 / 300ml</span>
+            </div>
+            <div id="flavor-bars-summary" class="space-y-1 text-[11px] text-zinc-400">
+              <!-- 动态渲染五维数值条 -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 灵魂鉴定主按钮 -->
+      <button id="btn-analyze" class="w-full py-4 px-6 rounded-2xl font-extrabold text-sm sm:text-base text-zinc-950 bg-gradient-to-r from-[#10ea60] via-emerald-400 to-[#ffbe00] hover:brightness-110 shadow-xl shadow-[#10ea60]/20 active:scale-[0.99] transition flex items-center justify-center gap-2.5 cursor-pointer">
+        <span>✨ 完成调酒 · 生成灵魂鉴定酒单</span>
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+        </svg>
+      </button>
+    </section>
+  </main>
+
+  <!-- 轻提示 Toast -->
+  <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 transform -translate-y-2">
+    <div id="toast-text" class="px-4 py-2.5 rounded-full bg-zinc-900/95 text-[#ffbe00] text-xs sm:text-sm font-semibold border border-[#ffbe00]/40 shadow-2xl backdrop-blur-md">
+      提示信息
+    </div>
+  </div>
+
+  <!-- 导入酒谱分享码弹窗 -->
+  <div id="import-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+    <div class="glass-surface w-full max-w-md rounded-3xl p-5 sm:p-6 animate-modal-pop">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-white">📥 导入好友的特调酒谱</h3>
+        <button id="btn-close-import" class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+      <p class="text-xs text-zinc-400 mb-3">粘贴好友分享的 <code class="text-[#10ea60]">MIX-...</code> 酒谱代码，即可在 3D 吧台一键还原TA的配方：</p>
+      <textarea id="import-code-input" rows="3" placeholder="例如：MIX-eyJnIjoicm9ja3Mi..." class="w-full rounded-2xl bg-zinc-900 border border-white/10 p-3 text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#10ea60]"></textarea>
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="btn-cancel-import" class="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-400 hover:bg-white/5 cursor-pointer">取消</button>
+        <button id="btn-confirm-import" class="px-4 py-2 rounded-xl text-xs font-bold bg-[#10ea60] text-zinc-950 hover:brightness-110 cursor-pointer">立即还原 3D 饮品</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 复古小票海报鉴定结果弹窗 -->
+  <div id="result-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md overflow-y-auto">
+    <div class="relative w-full max-w-md my-auto animate-modal-pop">
+      <button id="btn-close-result" class="absolute -top-3 -right-2 sm:-right-3 z-20 w-9 h-9 rounded-full bg-zinc-800 text-zinc-200 hover:bg-rose-500 hover:text-white border border-white/15 flex items-center justify-center shadow-lg transition cursor-pointer">
+        ✕
+      </button>
+
+      <!-- 复古纸质酒单小票卡片 -->
+      <div class="bg-[#fafaf9] text-zinc-900 rounded-2xl overflow-hidden shadow-2xl border border-zinc-200">
+        <!-- 顶部黑金票头 -->
+        <div class="bg-zinc-950 text-[#ffbe00] px-5 py-3 flex items-center justify-between text-[11px] font-mono tracking-widest uppercase">
+          <span>3D MIXOLOGY LAB · 灵魂特调鉴定书</span>
+          <span id="modal-ticket-id">#NO.8848</span>
+        </div>
+
+        <div class="p-5 sm:p-6">
+          <!-- 酒名与经典相似度 -->
+          <div class="text-center mb-4">
+            <span id="modal-badge" class="inline-block px-3 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300/60 mb-1.5">
+              风味相似度 92%
+            </span>
+            <h3 id="modal-drink-name" class="text-2xl font-black font-serif text-zinc-950 tracking-tight">
+              《午夜霓虹日出》
+            </h3>
+            <p id="modal-similar-classic" class="text-xs sm:text-sm text-zinc-500 mt-1">
+              灵魂最接近经典名酒：龙舌兰日出
+            </p>
+          </div>
+
+          <!-- 3D 饮品定妆照 + 5D 雷达图 -->
+          <div class="grid grid-cols-2 gap-3 items-center bg-zinc-100 rounded-2xl p-3 border border-zinc-200/80 mb-4">
+            <div class="aspect-square rounded-xl overflow-hidden bg-zinc-950 relative shadow-inner flex items-center justify-center">
+              <img id="modal-snapshot" src="" alt="3D Drink Snapshot" class="w-full h-full object-cover" />
+              <span id="modal-abv-tag" class="absolute bottom-1.5 right-1.5 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-black/80 text-[#10ea60] border border-[#10ea60]/30">
+                14.5% ABV
+              </span>
+            </div>
+            <div id="modal-radar-box" class="aspect-square flex items-center justify-center">
+              <!-- 动态插入高清 SVG 雷达图 -->
+            </div>
+          </div>
+
+          <!-- 配方小票明细 -->
+          <div class="border-t border-b border-dashed border-zinc-300 py-3 mb-3 text-xs">
+            <div class="flex justify-between text-zinc-400 font-mono font-bold mb-1.5">
+              <span>RECIPE 配方构成</span>
+              <span>VOL / RATIO</span>
+            </div>
+            <div id="modal-recipe-list" class="space-y-1 text-zinc-800">
+              <!-- 动态渲染 -->
+            </div>
+          </div>
+
+          <!-- 首席调酒师锐评 -->
+          <div class="bg-amber-50 border border-amber-200/90 rounded-xl p-3 text-xs leading-relaxed text-zinc-700 mb-3">
+            <span class="font-bold text-amber-950">🍸 首席调酒师锐评：</span>
+            <span id="modal-commentary">风味平衡极佳。</span>
+          </div>
+
+          <!-- 分享码复制条 -->
+          <div class="flex items-center justify-between gap-2 bg-zinc-100 px-3 py-2 rounded-xl border border-zinc-200 text-[11px]">
+            <span class="text-zinc-500 truncate font-mono" id="modal-share-code">MIX-...</span>
+            <button id="btn-copy-code" class="shrink-0 px-2.5 py-1 rounded-lg bg-zinc-900 text-white font-semibold hover:bg-zinc-700 transition cursor-pointer">
+              复制酒谱码
+            </button>
+          </div>
+        </div>
+
+        <!-- 底部导出按钮 -->
+        <div class="bg-zinc-100 px-5 py-3.5 border-t border-zinc-200 flex items-center gap-2.5">
+          <button id="btn-download-poster" class="flex-1 py-2.5 px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-[#ffbe00] text-xs sm:text-sm font-bold shadow transition flex items-center justify-center gap-1.5 cursor-pointer">
+            <span>📸</span> 保存高清酒单海报 (PNG)
+          </button>
+          <button id="btn-continue-mix" class="py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-200 text-zinc-700 text-xs sm:text-sm font-semibold border border-zinc-300 transition cursor-pointer">
+            继续微调
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * MODULE 1: MixologyRegistry (可热插拔的数据注册中心)
+     * 预留扩展接口：后续只需调用 registerIngredient / registerGlassware / registerCocktail
+     * 即可在不改动 3D 渲染器与核心算法的前提下扩充原料库、杯型与酒谱库。
+     * ============================================================================
+     */
+    class MixologyRegistry {
+      constructor() {
+        this.ingredients = new Map();
+        this.glassware = new Map();
+        this.iceTypes = new Map();
+        this.garnishes = new Map();
+        this.cocktails = [];
+        this.presets = new Map();
+        this._initDefaults();
+      }
+
+      registerIngredient(item) {
+        this.ingredients.set(item.id, Object.freeze({ ...item }));
+        return this;
+      }
+
+      registerGlassware(glass) {
+        this.glassware.set(glass.id, Object.freeze({ ...glass }));
+        return this;
+      }
+
+      registerIceType(ice) {
+        this.iceTypes.set(ice.id, Object.freeze({ ...ice }));
+        return this;
+      }
+
+      registerGarnish(garnish) {
+        this.garnishes.set(garnish.id, Object.freeze({ ...garnish }));
+        return this;
+      }
+
+      registerCocktail(cocktail) {
+        this.cocktails.push(Object.freeze({ ...cocktail }));
+        return this;
+      }
+
+      registerPreset(preset) {
+        this.presets.set(preset.id, Object.freeze({ ...preset }));
+        return this;
+      }
+
+      getIngredient(id) { return this.ingredients.get(id); }
+      getIngredientsByCategory(cat) {
+        return Array.from(this.ingredients.values()).filter(i => i.category === cat);
+      }
+      getGlassware(id) { return this.glassware.get(id) || this.glassware.get('rocks'); }
+      getAllGlassware() { return Array.from(this.glassware.values()); }
+      getAllIceTypes() { return Array.from(this.iceTypes.values()); }
+      getAllGarnishes() { return Array.from(this.garnishes.values()); }
+      getAllPresets() { return Array.from(this.presets.values()); }
+
+      _initDefaults() {
+        // 1. 注册杯型 (包含 LatheGeometry 轮廓坐标与液位几何参数)
+        [
+          {
+            id: 'rocks',
+            name: '古典杯',
+            icon: '🥃',
+            outerPoints: [[0,0],[1.12,0],[1.16,0.32],[1.28,2.25],[1.21,2.25],[1.08,0.36],[0,0.36]],
+            liquidBottomY: 0.38,
+            liquidMaxHeight: 1.72,
+            bottomRadius: 1.06,
+            topRadius: 1.19,
+            rimY: 2.25,
+            rimRadius: 1.24
+          },
+          {
+            id: 'highball',
+            name: '高球杯',
+            icon: '🥛',
+            outerPoints: [[0,0],[0.92,0],[0.95,0.28],[1.06,3.2],[1.01,3.2],[0.89,0.32],[0,0.32]],
+            liquidBottomY: 0.34,
+            liquidMaxHeight: 2.65,
+            bottomRadius: 0.87,
+            topRadius: 0.99,
+            rimY: 3.2,
+            rimRadius: 1.03
+          },
+          {
+            id: 'martini',
+            name: '马天尼杯',
+            icon: '🍸',
+            outerPoints: [[0,0],[0.95,0],[0.95,0.08],[0.12,0.18],[0.09,1.55],[0.22,1.72],[1.52,3.15],[1.46,3.15],[0.16,1.78],[0,1.78]],
+            liquidBottomY: 1.80,
+            liquidMaxHeight: 1.22,
+            bottomRadius: 0.18,
+            topRadius: 1.38,
+            rimY: 3.15,
+            rimRadius: 1.49
+          }
+        ].forEach(g => this.registerGlassware(g));
+
+        // 2. 注册冰型
+        [
+          { id: 'none', name: '无冰', icon: '🚫', dilution: 1.0 },
+          { id: 'cubes', name: '方冰块', icon: '🧊', dilution: 0.88 },
+          { id: 'sphere', name: '球形老冰', icon: '🔮', dilution: 0.92 },
+          { id: 'crushed', name: '碎冰沙', icon: '❄️', dilution: 0.82 }
+        ].forEach(i => this.registerIceType(i));
+
+        // 3. 注册装饰物
+        [
+          { id: 'lime', name: '青柠片', icon: '🍋' },
+          { id: 'mint', name: '薄荷叶', icon: '🌿' },
+          { id: 'cherry', name: '红樱桃', icon: '🍒' },
+          { id: 'umbrella', name: '小雨伞', icon: '⛱️' }
+        ].forEach(g => this.registerGarnish(g));
+
+        // 4. 注册 18 种基础原料 [酒精度, 酸度, 甜度, 苦/草本, 气泡感]
+        [
+          // 六大基酒
+          { id: 'gin', name: '金酒 Gin', category: 'spirits', abv: 40, color: '#e2f1f8', opacity: 0.35, density: 0.94, sparkle: false, desc: '杜松子与草本清香', flavor: [8.5, 0.5, 0.5, 6.5, 0] },
+          { id: 'white_rum', name: '白朗姆 White Rum', category: 'spirits', abv: 40, color: '#f8fafc', opacity: 0.30, density: 0.94, sparkle: false, desc: '甘蔗清甜与纯净感', flavor: [8.0, 0.2, 2.5, 0.5, 0] },
+          { id: 'dark_rum', name: '黑朗姆 Dark Rum', category: 'spirits', abv: 40, color: '#9a3412', opacity: 0.78, density: 0.96, sparkle: false, desc: '焦糖橡木深邃香气', flavor: [8.5, 0.2, 3.5, 2.5, 0] },
+          { id: 'whiskey', name: '威士忌 Whiskey', category: 'spirits', abv: 43, color: '#d97706', opacity: 0.72, density: 0.95, sparkle: false, desc: '烟熏木桶与谷物醇香', flavor: [9.0, 0.2, 1.5, 4.5, 0] },
+          { id: 'tequila', name: '龙舌兰 Tequila', category: 'spirits', abv: 40, color: '#fef08a', opacity: 0.38, density: 0.95, sparkle: false, desc: '龙舌兰植物辛辣感', flavor: [8.5, 1.0, 1.0, 3.5, 0] },
+          { id: 'vodka', name: '伏特加 Vodka', category: 'spirits', abv: 40, color: '#ffffff', opacity: 0.25, density: 0.93, sparkle: false, desc: '极致纯净烈酒基底', flavor: [8.5, 0.0, 0.2, 0.2, 0] },
+          // 利口酒与糖浆
+          { id: 'blue_curacao', name: '蓝柑橘力娇酒', category: 'liqueurs', abv: 20, color: '#0284c7', opacity: 0.85, density: 1.08, sparkle: false, desc: '宝石深蓝与甜橙风味', flavor: [4.0, 1.5, 7.5, 1.5, 0] },
+          { id: 'grenadine', name: '红石榴糖浆', category: 'liqueurs', abv: 0, color: '#dc2626', opacity: 0.92, density: 1.25, sparkle: false, desc: '浓稠深红·极易沉底', flavor: [0.0, 1.5, 9.5, 0.2, 0] },
+          { id: 'cointreau', name: '君度橙酒', category: 'liqueurs', abv: 40, color: '#fffbeb', opacity: 0.35, density: 1.04, sparkle: false, desc: '晶莹剔透香橙利口酒', flavor: [7.5, 1.5, 6.5, 1.5, 0] },
+          { id: 'kahlua', name: '咖啡力娇酒', category: 'liqueurs', abv: 20, color: '#27130a', opacity: 0.95, density: 1.15, sparkle: false, desc: '浓郁烘焙咖啡与可可', flavor: [4.0, 0.5, 7.5, 6.0, 0] },
+          { id: 'mint_liqueur', name: '薄荷利口酒', category: 'liqueurs', abv: 24, color: '#10b981', opacity: 0.82, density: 1.09, sparkle: false, desc: '翡翠绿与清凉薄荷', flavor: [4.5, 0.2, 7.0, 5.5, 0] },
+          { id: 'simple_syrup', name: '简易糖浆', category: 'liqueurs', abv: 0, color: '#f1f5f9', opacity: 0.35, density: 1.20, sparkle: false, desc: '纯正甜味平衡剂', flavor: [0.0, 0.0, 9.5, 0.0, 0] },
+          // 果汁与气泡饮
+          { id: 'lime_juice', name: '新鲜青柠汁', category: 'mixers', abv: 0, color: '#bef264', opacity: 0.68, density: 1.02, sparkle: false, desc: '灵魂酸度·唤醒味蕾', flavor: [0.0, 9.5, 1.0, 1.0, 0] },
+          { id: 'orange_juice', name: '鲜榨橙汁', category: 'mixers', abv: 0, color: '#fb923c', opacity: 0.92, density: 1.05, sparkle: false, desc: '阳光亮橙与果肉甜酸', flavor: [0.0, 4.5, 6.5, 0.5, 0] },
+          { id: 'cranberry', name: '蔓越莓汁', category: 'mixers', abv: 0, color: '#be123c', opacity: 0.85, density: 1.04, sparkle: false, desc: '宝石红浆果微涩酸甜', flavor: [0.0, 5.5, 5.0, 2.0, 0] },
+          { id: 'tonic', name: '冰镇汤力水', category: 'mixers', abv: 0, color: '#e0f2fe', opacity: 0.32, density: 1.01, sparkle: true, desc: '奎宁微苦与细腻气泡', flavor: [0.0, 1.5, 3.0, 5.0, 8.5] },
+          { id: 'cola', name: '冰可乐', category: 'mixers', abv: 0, color: '#3b180c', opacity: 0.92, density: 1.03, sparkle: true, desc: '焦糖气泡与绵密泡沫', flavor: [0.0, 1.5, 7.5, 1.5, 8.5] },
+          { id: 'soda', name: '气泡苏打水', category: 'mixers', abv: 0, color: '#f0f9ff', opacity: 0.25, density: 1.00, sparkle: true, desc: '零糖清爽强气泡感', flavor: [0.0, 0.5, 0.0, 0.5, 9.5] }
+        ].forEach(i => this.registerIngredient(i));
+
+        // 5. 注册经典名酒库
+        [
+          { name: '莫吉托 (Mojito)', flavor: [4.2, 4.8, 4.5, 4.2, 6.5], desc: '薄荷与青柠交织的夏日海风，清爽毫无负担。' },
+          { name: '长岛冰茶 (Long Island Iced Tea)', flavor: [8.2, 3.8, 4.5, 2.0, 4.5], desc: '看似温柔的红茶色泽下，藏着五种烈酒的猛烈后劲！' },
+          { name: '内格罗尼 (Negroni)', flavor: [7.8, 1.0, 3.8, 8.5, 0.0], desc: '成熟深邃的草本苦甜交响，标准的“老饕之选”。' },
+          { name: '干马天尼 (Dry Martini)', flavor: [9.2, 0.5, 0.5, 6.0, 0.0], desc: '冷冽锋利的鸡尾酒之王，一口直击灵魂的纯净烈度。' },
+          { name: '玛格丽特 (Margarita)', flavor: [6.5, 6.5, 3.5, 2.5, 0.0], desc: '龙舌兰的野性撞上青柠与橙香，酸烈奔放。' },
+          { name: '蓝色夏威夷 (Blue Hawaii)', flavor: [4.2, 3.5, 6.8, 1.0, 1.5], desc: '犹如太平洋泻湖般的湛蓝视觉，热带果甜扑面而来。' },
+          { name: '龙舌兰日出 (Tequila Sunrise)', flavor: [3.8, 3.5, 7.2, 1.2, 0.0], desc: '红石榴糖浆与橙汁勾勒出的绝美朝霞渐变，颜值与易饮度满分。' },
+          { name: '金汤力 (Gin & Tonic)', flavor: [4.0, 2.0, 2.2, 5.8, 7.5], desc: '杜松子草本香与奎宁气泡的黄金搭档，永不出错的经典。' },
+          { name: '自由古巴 (Cuba Libre)', flavor: [4.0, 2.8, 6.2, 1.2, 7.0], desc: '朗姆酒的甘蔗焦香融入冰可乐与青柠，畅快淋漓。' },
+          { name: '威士忌酸 (Whiskey Sour)', flavor: [5.8, 6.0, 5.2, 3.0, 0.0], desc: '绵密泡沫包裹着木桶烟熏与明亮柠檬酸，温柔而有力量。' },
+          { name: '大都会 (Cosmopolitan)', flavor: [5.5, 5.2, 4.8, 1.8, 0.0], desc: '曼哈顿霓虹下的宝石红优雅，酸甜莓果感十足。' },
+          { name: '黑俄罗斯 (Black Russian)', flavor: [7.2, 0.2, 5.2, 4.5, 0.0], desc: '伏特加与烘焙咖啡力娇酒的暗夜碰撞，醇厚微甜。' },
+          { name: '螺丝起子 (Screwdriver)', flavor: [3.8, 3.8, 5.8, 0.3, 0.0], desc: '几乎喝不出酒精味的鲜橙特调，最容易让人不知不觉微醺。' },
+          { name: '得其利 (Daiquiri)', flavor: [5.8, 6.2, 4.8, 0.5, 0.0], desc: '极简主义的酸甜平衡教科书，海明威最爱的朗姆特调。' },
+          { name: '薄荷朱利普 (Mint Julep)', flavor: [7.5, 0.5, 4.2, 5.5, 0.0], desc: '威士忌与清凉薄荷在碎冰中缓缓释放，豪迈又清凉。' },
+          { name: '绿色蚱蜢 (Grasshopper)', flavor: [3.5, 0.2, 7.5, 4.5, 0.0], desc: '薄荷与甜香交织的祖母绿甜品酒，饭后小酌的浪漫之选。' }
+        ].forEach(c => this.registerCocktail(c));
+
+        // 6. 注册灵感预设
+        [
+          {
+            id: 'tequila_sunrise',
+            label: '龙舌兰日出',
+            icon: '🌅',
+            glass: 'highball',
+            ice: 'cubes',
+            garnish: ['cherry'],
+            mixMode: 'build',
+            pours: [
+              { id: 'grenadine', ml: 30 },
+              { id: 'orange_juice', ml: 90 },
+              { id: 'tequila', ml: 60 }
+            ]
+          },
+          {
+            id: 'blue_hawaii',
+            label: '蓝色夏威夷',
+            icon: '🏝️',
+            glass: 'martini',
+            ice: 'none',
+            garnish: ['lime', 'umbrella'],
+            mixMode: 'shake',
+            pours: [
+              { id: 'white_rum', ml: 45 },
+              { id: 'blue_curacao', ml: 30 },
+              { id: 'lime_juice', ml: 15 },
+              { id: 'simple_syrup', ml: 15 },
+              { id: 'soda', ml: 45 }
+            ]
+          },
+          {
+            id: 'mojito',
+            label: '清爽莫吉托',
+            icon: '🌿',
+            glass: 'highball',
+            ice: 'crushed',
+            garnish: ['mint', 'lime'],
+            mixMode: 'build',
+            pours: [
+              { id: 'lime_juice', ml: 30 },
+              { id: 'simple_syrup', ml: 15 },
+              { id: 'white_rum', ml: 60 },
+              { id: 'soda', ml: 75 }
+            ]
+          },
+          {
+            id: 'dark_abyss',
+            label: '暗黑深水炸弹',
+            icon: '🧪',
+            glass: 'rocks',
+            ice: 'sphere',
+            garnish: ['cherry'],
+            mixMode: 'shake',
+            pours: [
+              { id: 'whiskey', ml: 45 },
+              { id: 'dark_rum', ml: 45 },
+              { id: 'kahlua', ml: 30 },
+              { id: 'mint_liqueur', ml: 30 },
+              { id: 'cola', ml: 30 }
+            ]
+          }
+        ].forEach(p => this.registerPreset(p));
+      }
+    }
+
+    /**
+     * ============================================================================
+     * MODULE 2: MixologyEngine (纯逻辑与风味状态引擎 - 零 DOM 依赖)
+     * 负责管理酒液层、精确容量 (ml)、加权风味向量、余弦相似度匹配及 JSON 分享编码
+     * ============================================================================
+     */
+    class MixologyEngine {
+      constructor(registry) {
+        this.registry = registry;
+        this.maxVolumeMl = 300;
+        this.state = {
+          pours: [],            // [{ id: 'gin', ml: 30 }, ...]
+          glassType: 'rocks',   // 'rocks' | 'highball' | 'martini'
+          mixMode: 'build',     // 'build' (直调分层) | 'stir' (搅拌) | 'shake' (摇和)
+          iceType: 'cubes',     // 'none' | 'cubes' | 'sphere' | 'crushed'
+          garnishes: new Set(),
+          pourStepMl: 30,       // 单次点击注入量：15 | 30 | 45
+          activeCategory: 'spirits'
+        };
+        this.listeners = new Set();
+      }
+
+      subscribe(listener) {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      }
+
+      _emit(eventType, payload = {}) {
+        const snapshot = this.getSnapshot();
+        this.listeners.forEach(fn => fn(eventType, snapshot, payload));
+      }
+
+      getTotalVolume() {
+        return this.state.pours.reduce((sum, p) => sum + p.ml, 0);
+      }
+
+      getFillRatio() {
+        return Math.min(1, this.getTotalVolume() / this.maxVolumeMl);
+      }
+
+      addPour(ingredientId, customMl = null) {
+        const ing = this.registry.getIngredient(ingredientId);
+        if (!ing) return { ok: false, reason: 'UNKNOWN_INGREDIENT' };
+
+        const currentVol = this.getTotalVolume();
+        const addMl = customMl || this.state.pourStepMl;
+        if (currentVol >= this.maxVolumeMl) {
+          return { ok: false, reason: 'GLASS_FULL' };
+        }
+        const actualMl = Math.min(addMl, this.maxVolumeMl - currentVol);
+        this.state.pours.push({ id: ingredientId, ml: actualMl });
+        this._emit('POUR_ADDED', { ingredient: ing, ml: actualMl });
+        return { ok: true, ingredient: ing, ml: actualMl };
+      }
+
+      undoLastPour() {
+        if (this.state.pours.length === 0) return null;
+        const removed = this.state.pours.pop();
+        const ing = this.registry.getIngredient(removed.id);
+        this._emit('POUR_UNDONE', { ingredient: ing, ml: removed.ml });
+        return { ingredient: ing, ml: removed.ml };
+      }
+
+      reset() {
+        this.state.pours = [];
+        this.state.mixMode = 'build';
+        this._emit('RESET');
+      }
+
+      setPourStepMl(ml) {
+        this.state.pourStepMl = ml;
+        this._emit('UI_UPDATED');
+      }
+
+      setActiveCategory(cat) {
+        this.state.activeCategory = cat;
+        this._emit('UI_UPDATED');
+      }
+
+      setGlassType(glassId) {
+        if (!this.registry.glassware.has(glassId)) return;
+        this.state.glassType = glassId;
+        this._emit('GLASS_CHANGED', { glassId });
+      }
+
+      setIceType(iceId) {
+        if (!this.registry.iceTypes.has(iceId)) return;
+        this.state.iceType = iceId;
+        this._emit('ICE_CHANGED', { iceId });
+      }
+
+      toggleGarnish(garnishId) {
+        if (this.state.garnishes.has(garnishId)) {
+          this.state.garnishes.delete(garnishId);
+        } else {
+          this.state.garnishes.add(garnishId);
+        }
+        this._emit('GARNISH_CHANGED');
+      }
+
+      setMixMode(mode, triggerAnim = false) {
+        this.state.mixMode = mode;
+        this._emit('MIX_MODE_CHANGED', { mode, triggerAnim });
+      }
+
+      applyPreset(presetId) {
+        const p = this.registry.presets.get(presetId);
+        if (!p) return false;
+        this.state.glassType = p.glass;
+        this.state.iceType = p.ice;
+        this.state.garnishes = new Set(p.garnish);
+        this.state.mixMode = p.mixMode;
+        this.state.pours = p.pours.map(item => ({ id: item.id, ml: item.ml }));
+        this._emit('PRESET_APPLIED', { preset: p });
+        return true;
+      }
+
+      // 导出跨平台分享码 (Base64 JSON)
+      exportRecipeCode() {
+        const payload = {
+          g: this.state.glassType,
+          i: this.state.iceType,
+          m: this.state.mixMode,
+          a: Array.from(this.state.garnishes),
+          p: this.state.pours.map(x => [x.id, x.ml])
+        };
+        const jsonStr = JSON.stringify(payload);
+        return 'MIX-' + btoa(encodeURIComponent(jsonStr));
+      }
+
+      // 导入分享码还原配方
+      importRecipeCode(codeStr) {
+        try {
+          const clean = codeStr.trim().replace(/^MIX-/, '');
+          const decoded = JSON.parse(decodeURIComponent(atob(clean)));
+          if (!decoded || !Array.isArray(decoded.p)) return false;
+          this.state.glassType = this.registry.glassware.has(decoded.g) ? decoded.g : 'rocks';
+          this.state.iceType = this.registry.iceTypes.has(decoded.i) ? decoded.i : 'cubes';
+          this.state.mixMode = ['build', 'stir', 'shake'].includes(decoded.m) ? decoded.m : 'build';
+          this.state.garnishes = new Set((decoded.a || []).filter(g => this.registry.garnishes.has(g)));
+          let accVol = 0;
+          const validPours = [];
+          for (const [id, ml] of decoded.p) {
+            if (this.registry.getIngredient(id) && typeof ml === 'number' && ml > 0 && accVol < this.maxVolumeMl) {
+              const safeMl = Math.min(ml, this.maxVolumeMl - accVol);
+              validPours.push({ id, ml: safeMl });
+              accVol += safeMl;
+            }
+          }
+          this.state.pours = validPours;
+          this._emit('PRESET_APPLIED', { imported: true });
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      // 计算体积加权五维风味向量 [酒精度, 酸度, 甜度, 苦/草本, 气泡感]
+      computeFlavorVector() {
+        const totalVol = this.getTotalVolume();
+        if (totalVol === 0) return [0, 0, 0, 0, 0];
+        const vec = [0, 0, 0, 0, 0];
+        this.state.pours.forEach(p => {
+          const ing = this.registry.getIngredient(p.id);
+          if (!ing) return;
+          const weight = p.ml / totalVol;
+          for (let i = 0; i < 5; i++) {
+            vec[i] += ing.flavor[i] * weight;
+          }
+        });
+        return vec.map(v => +v.toFixed(1));
+      }
+
+      computeABV() {
+        const totalVol = this.getTotalVolume();
+        if (totalVol === 0) return 0;
+        let pureAlcoholMl = 0;
+        this.state.pours.forEach(p => {
+          const ing = this.registry.getIngredient(p.id);
+          if (ing) pureAlcoholMl += p.ml * (ing.abv / 100);
+        });
+        const iceObj = this.registry.iceTypes.get(this.state.iceType);
+        const dilution = iceObj ? iceObj.dilution : 1.0;
+        return +(((pureAlcoholMl / totalVol) * 100) * dilution).toFixed(1);
+      }
+
+      // 完整感官鉴定与经典名酒匹配
+      analyze() {
+        const totalVol = this.getTotalVolume();
+        if (totalVol === 0) return null;
+
+        const avgFlavor = this.computeFlavorVector();
+        const abv = this.computeABV();
+        const items = this.state.pours.map(p => ({ ...p, ing: this.registry.getIngredient(p.id) }));
+
+        // 1. 余弦相似度匹配
+        let bestMatch = this.registry.cocktails[0];
+        let bestScore = -1;
+        this.registry.cocktails.forEach(c => {
+          const sim = this._cosineSimilarity(avgFlavor, c.flavor);
+          if (sim > bestScore) {
+            bestScore = sim;
+            bestMatch = c;
+          }
+        });
+        const similarityPct = Math.min(99, Math.max(60, Math.round(bestScore * 100)));
+
+        // 2. 检测黑暗料理 / 极端彩蛋
+        const allWaterOrSoda = items.every(x => x.id === 'soda' || x.id === 'tonic');
+        let r = 0, g = 0, b = 0;
+        items.forEach(x => {
+          const c = new THREE.Color(x.ing.color);
+          const w = x.ml / totalVol;
+          r += c.r * w; g += c.g * w; b += c.b * w;
+        });
+        const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+        const saturation = maxC === 0 ? 0 : (maxC - minC) / maxC;
+        const isMuddy = items.length >= 3 && saturation < 0.24 && maxC < 0.44 && this.state.mixMode !== 'build';
+
+        let title = this._generatePoeticTitle(avgFlavor, abv);
+        let badgeText = `风味相似度 ${similarityPct}%`;
+        let similarText = `灵魂最接近：${bestMatch.name}`;
+        let commentary = bestMatch.desc;
+
+        if (allWaterOrSoda) {
+          title = '《皇帝的新酒 · 零卡清醒水》';
+          badgeText = '隐藏彩蛋 · 绝对清醒';
+          similarText = '灵魂最接近：高定气泡矿泉水';
+          commentary = '你优雅地避开了所有酒精与热量，点了一杯极其克制的“寂寞气泡水”。今晚你就是全场最可靠的代驾！';
+        } else if (abv >= 32 && totalVol >= 90) {
+          title = '《夺命深水炸弹 · 意识重启液》';
+          badgeText = '高危烈度 · 建议半杯倒';
+          similarText = '灵魂最接近：长岛冰茶 Pro Max';
+          commentary = '纯烈酒重拳出击！这杯酒不打算跟你聊风味层次，它只想在 15 分钟内帮你把明天的闹钟全部关掉。';
+        } else if (abv === 0 && avgFlavor[2] >= 6.5) {
+          title = '《云端糖分核弹 · 快乐无醇特饮》';
+          badgeText = '零酒精高甜 · 甜蜜暴击';
+          similarText = '灵魂最接近：热带果园无醇莫克泰 (Mocktail)';
+          commentary = '一滴酒精都没加，但果香和甜度已经拉满！喝完这杯不仅不会醉，甚至想当场跑个三公里。';
+        } else if (isMuddy) {
+          title = '《克苏鲁的凝视 · 不可名状之水》';
+          badgeText = '暗黑炼金术 · 光学坍缩';
+          similarText = '灵魂最接近：霍格沃茨魔药课实验品';
+          commentary = '红绿蓝棕在雪克壶里发生了剧烈的光学湮灭，呈现出深邃的神秘色泽——闭上眼喝，味道其实意外地有层次？';
+        }
+
+        // 汇总同类配方
+        const grouped = new Map();
+        items.forEach(x => {
+          if (!grouped.has(x.id)) grouped.set(x.id, { name: x.ing.name, color: x.ing.color, ml: 0 });
+          grouped.get(x.id).ml += x.ml;
+        });
+        const recipeSummary = Array.from(grouped.values()).map(gItem => ({
+          ...gItem,
+          pct: Math.round((gItem.ml / totalVol) * 100)
+        }));
+
+        return {
+          ticketId: '#NO.' + Math.floor(1000 + Math.random() * 9000),
+          title,
+          badgeText,
+          similarText,
+          bestMatchName: bestMatch.name,
+          similarityPct,
+          commentary,
+          abv: abv.toFixed(1) + '% ABV',
+          totalVol,
+          avgFlavor,
+          recipeSummary,
+          shareCode: this.exportRecipeCode()
+        };
+      }
+
+      getSnapshot() {
+        const totalVol = this.getTotalVolume();
+        const items = this.state.pours.map(p => ({ ...p, ing: this.registry.getIngredient(p.id) }));
+        const avgFlavor = this.computeFlavorVector();
+        let liveMatchName = '等待注入原料';
+        if (totalVol > 0) {
+          let best = this.registry.cocktails[0];
+          let bestSim = -1;
+          this.registry.cocktails.forEach(c => {
+            const sim = this._cosineSimilarity(avgFlavor, c.flavor);
+            if (sim > bestSim) { bestSim = sim; best = c; }
+          });
+          liveMatchName = `${best.name.split(' ')[0]} (${Math.min(99, Math.max(60, Math.round(bestSim * 100)))}%)`;
+        }
+
+        return {
+          ...this.state,
+          items,
+          totalVol,
+          maxVolumeMl: this.maxVolumeMl,
+          fillRatio: this.getFillRatio(),
+          abv: this.computeABV(),
+          avgFlavor,
+          liveMatchName,
+          hasSparkle: items.some(x => x.ing && x.ing.sparkle)
+        };
+      }
+
+      _cosineSimilarity(a, b) {
+        let dot = 0, nA = 0, nB = 0;
+        for (let i = 0; i < a.length; i++) {
+          dot += a[i] * b[i];
+          nA += a[i] * a[i];
+          nB += b[i] * b[i];
+        }
+        return (nA === 0 || nB === 0) ? 0 : dot / (Math.sqrt(nA) * Math.sqrt(nB));
+      }
+
+      _generatePoeticTitle(vec, abv) {
+        const pList = abv > 26
+          ? ['深渊', '午夜', '烈焰', '赛博', '失重', '霓虹', '微醺']
+          : abv === 0
+            ? ['云端', '初恋', '日光', '气泡', '森林', '星河', '元气']
+            : ['晚风', '琥珀', '迷雾', '海岸', '落日', '爵士', '蓝调'];
+        const sList = vec[1] > 5.5
+          ? ['青柠诗篇', '酸涩心跳', '晨露特调', '极光之吻']
+          : vec[2] > 6.0
+            ? ['糖果梦境', '蜜桃幻境', '天鹅绒', '星辰糖浆']
+            : vec[3] > 5.0
+              ? ['草本秘境', '烟熏往事', '暗夜森林', '苦艾回响']
+              : ['自由灵魂', '无名之辈', '灵感实验室', '微醺代码'];
+        return `《${pList[Math.floor(Math.random() * pList.length)]}${sList[Math.floor(Math.random() * sList.length)]}》`;
+      }
+    }
+
+    /**
+     * ============================================================================
+     * MODULE 3: MixologySoundFX (Web Audio API 零外部资源程序化音效合成器)
+     * 合成倒酒水流声、冰块清脆碰撞声、摇酒壶沙沙声
+     * ============================================================================
+     */
+    class MixologySoundFX {
+      constructor() {
+        this.enabled = true;
+        this.ctx = null;
+      }
+
+      toggle() {
+        this.enabled = !this.enabled;
+        if (this.enabled) this._ensureContext();
+        return this.enabled;
+      }
+
+      _ensureContext() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      playPour(isSparkle = false) {
+        if (!this.enabled) return;
+        this._ensureContext();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const duration = 0.28;
+        const bufferSize = this.ctx.sampleRate * duration;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.sin((i / bufferSize) * Math.PI);
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(isSparkle ? 1800 : 650, now);
+        filter.frequency.exponentialRampToValueAtTime(isSparkle ? 3200 : 1200, now + duration);
+        filter.Q.value = 2.5;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        noise.connect(filter).connect(gain).connect(this.ctx.destination);
+        noise.start(now);
+      }
+
+      playIceClink() {
+        if (!this.enabled) return;
+        this._ensureContext();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        [2400, 3650].forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.04);
+          gain.gain.setValueAtTime(0.08, now + idx * 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.04 + 0.14);
+          osc.connect(gain).connect(this.ctx.destination);
+          osc.start(now + idx * 0.04);
+          osc.stop(now + idx * 0.04 + 0.15);
+        });
+      }
+
+      playShake() {
+        if (!this.enabled) return;
+        this._ensureContext();
+        if (!this.ctx) return;
+
+        for (let step = 0; step < 4; step++) {
+          const t = this.ctx.currentTime + step * 0.14;
+          const dur = 0.09;
+          const buf = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
+          const d = buf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const hp = this.ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 1600;
+
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.14, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+          src.connect(hp).connect(g).connect(this.ctx.destination);
+          src.start(t);
+        }
+      }
+    }
+
+    /**
+     * ============================================================================
+     * MODULE 4: MixologyRenderer3D (Three.js 3D 光学玻璃与液体渐变着色器控制器)
+     * 完全解耦，仅监听 MixologyEngine 状态快照更新 3D 表现
+     * ============================================================================
+     */
+    class MixologyRenderer3D {
+      constructor(containerEl, registry) {
+        this.container = containerEl;
+        this.registry = registry;
+        this.currentFillRatio = 0;
+        this.targetFillRatio = 0;
+        this.shakeAnimTime = 0;
+        this.shakeType = 'shake';
+        this.pourStreamTime = 0;
+        this.bubbleData = [];
+        this.clock = new THREE.Clock();
+
+        this._initScene();
+        this._initLightsAndEnv();
+        this._initCoaster();
+        this._initLiquidShader();
+        this._initPourStream();
+        this._initBubbles();
+
+        this.rebuildGlass('rocks');
+        this.rebuildIce('cubes');
+
+        window.addEventListener('resize', () => this.resize());
+        this._animate();
+      }
+
+      _initScene() {
+        const w = this.container.clientWidth;
+        const h = this.container.clientHeight;
+        this.scene = new THREE.Scene();
+
+        this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 100);
+        this.camera.position.set(0, 3.25, 8.3);
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+        this.renderer.setSize(w, h);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.28;
+        this.container.appendChild(this.renderer.domElement);
+
+        this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.06;
+        this.controls.minDistance = 4.6;
+        this.controls.maxDistance = 12.5;
+        this.controls.maxPolarAngle = Math.PI * 0.54;
+        this.controls.target.set(0, 1.38, 0);
+
+        this.cocktailGroup = new THREE.Group();
+        this.scene.add(this.cocktailGroup);
+      }
+
+      _initLightsAndEnv() {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0x09090b);
+
+        const amberStrip = new THREE.Mesh(new THREE.BoxGeometry(10, 0.45, 0.45), new THREE.MeshBasicMaterial({ color: 0xffbe00 }));
+        amberStrip.position.set(4.5, 5, -4);
+        envScene.add(amberStrip);
+
+        const emeraldStrip = new THREE.Mesh(new THREE.BoxGeometry(0.45, 8, 0.45), new THREE.MeshBasicMaterial({ color: 0x10ea60 }));
+        emeraldStrip.position.set(-5, 3, 3);
+        envScene.add(emeraldStrip);
+
+        const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+        topPanel.rotation.x = Math.PI / 2;
+        topPanel.position.y = 7.2;
+        envScene.add(topPanel);
+
+        this.scene.environment = pmrem.fromScene(envScene).texture;
+
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+
+        const keyLight = new THREE.SpotLight(0xfffbeb, 2.3);
+        keyLight.position.set(5, 8.5, 6);
+        keyLight.angle = Math.PI / 4;
+        keyLight.penumbra = 0.65;
+        this.scene.add(keyLight);
+
+        const rimLight = new THREE.PointLight(0x10ea60, 1.15, 14);
+        rimLight.position.set(-5, 3.8, -4);
+        this.scene.add(rimLight);
+
+        const warmRim = new THREE.PointLight(0xffbe00, 1.2, 10);
+        warmRim.position.set(1.5, 0.4, 2.2);
+        this.scene.add(warmRim);
+      }
+
+      _initCoaster() {
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(2.32, 2.48, 0.14, 64),
+          new THREE.MeshStandardMaterial({ color: 0x121216, roughness: 0.2, metalness: 0.7 })
+        );
+        base.position.y = -0.07;
+        this.scene.add(base);
+
+        const goldRing = new THREE.Mesh(
+          new THREE.TorusGeometry(2.33, 0.018, 16, 64),
+          new THREE.MeshStandardMaterial({ color: 0xffbe00, metalness: 0.9, roughness: 0.18 })
+        );
+        goldRing.rotation.x = Math.PI / 2;
+        goldRing.position.y = 0.01;
+        this.scene.add(goldRing);
+      }
+
+      _initLiquidShader() {
+        this.liquidUniforms = {
+          uColors: { value: Array.from({ length: 10 }, () => new THREE.Color(0x000000)) },
+          uStops: { value: [0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0] },
+          uOpacity: { value: 0.78 },
+          uTime: { value: 0 }
+        };
+      }
+
+      _initPourStream() {
+        const geo = new THREE.CylinderGeometry(0.035, 0.055, 3.6, 16);
+        geo.translate(0, 1.8, 0);
+        this.pourStreamMat = new THREE.MeshBasicMaterial({
+          color: 0xffbe00,
+          transparent: true,
+          opacity: 0.82
+        });
+        this.pourStreamMesh = new THREE.Mesh(geo, this.pourStreamMat);
+        this.pourStreamMesh.visible = false;
+        this.scene.add(this.pourStreamMesh);
+      }
+
+      _initBubbles() {
+        const count = 100;
+        const geo = new THREE.BufferGeometry();
+        const pos = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          this.bubbleData.push({
+            angle: Math.random() * Math.PI * 2,
+            radius: Math.random() * 0.76,
+            yOffset: Math.random(),
+            speed: 0.28 + Math.random() * 0.48
+          });
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.052, transparent: true, opacity: 0.75 });
+        this.bubbleSystem = new THREE.Points(geo, mat);
+        this.bubbleSystem.visible = false;
+        this.cocktailGroup.add(this.bubbleSystem);
+      }
+
+      rebuildGlass(glassId) {
+        this.activeGlassSpec = this.registry.getGlassware(glassId);
+        if (this.glassMesh) this.cocktailGroup.remove(this.glassMesh);
+        if (this.liquidMesh) this.cocktailGroup.remove(this.liquidMesh);
+        if (this.foamMesh) this.cocktailGroup.remove(this.foamMesh);
+
+        const pts = this.activeGlassSpec.outerPoints.map(([x, y]) => new THREE.Vector2(x, y));
+        const glassGeo = new THREE.LatheGeometry(pts, 64);
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          metalness: 0.0,
+          roughness: 0.04,
+          transmission: 0.94,
+          transparent: true,
+          ior: 1.52,
+          thickness: 0.35,
+          reflectivity: 0.92,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
+        this.glassMesh.renderOrder = 3;
+        this.cocktailGroup.add(this.glassMesh);
+
+        const { bottomRadius, topRadius, liquidMaxHeight, liquidBottomY } = this.activeGlassSpec;
+        const liquidGeo = new THREE.CylinderGeometry(topRadius, bottomRadius, liquidMaxHeight, 64, 32, false);
+        liquidGeo.translate(0, liquidMaxHeight / 2, 0);
+
+        const liquidMat = new THREE.ShaderMaterial({
+          uniforms: this.liquidUniforms,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          vertexShader: `
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewPosition;
+            uniform float uTime;
+            void main() {
+              vUv = uv;
+              vec3 pos = position;
+              if (uv.y > 0.96) {
+                pos.y += sin(pos.x * 5.0 + uTime * 3.0) * 0.012 + cos(pos.z * 5.0 + uTime * 2.5) * 0.012;
+              }
+              vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+              vViewPosition = -mvPosition.xyz;
+              vNormal = normalize(normalMatrix * normal);
+              gl_Position = projectionMatrix * mvPosition;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uColors[10];
+            uniform float uStops[10];
+            uniform float uOpacity;
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewPosition;
+            void main() {
+              float h = clamp(vUv.y, 0.0, 1.0);
+              vec3 col = uColors[0];
+              for (int i = 0; i < 9; i++) {
+                float t = smoothstep(uStops[i], uStops[i+1], h);
+                col = mix(col, uColors[i+1], t);
+              }
+              vec3 normal = normalize(vNormal);
+              vec3 viewDir = normalize(vViewPosition);
+              float fresnel = pow(1.0 - abs(dot(normal, viewDir)), 2.5);
+              col += vec3(0.16, 0.20, 0.24) * fresnel;
+              if (h > 0.975) {
+                col += vec3(0.14) * smoothstep(0.975, 1.0, h);
+              }
+              gl_FragColor = vec4(col, uOpacity);
+            }
+          `
+        });
+
+        this.liquidMesh = new THREE.Mesh(liquidGeo, liquidMat);
+        this.liquidMesh.position.y = liquidBottomY;
+        this.liquidMesh.scale.y = Math.max(0.001, this.currentFillRatio);
+        this.liquidMesh.renderOrder = 2;
+        this.cocktailGroup.add(this.liquidMesh);
+
+        const foamGeo = new THREE.CylinderGeometry(topRadius * 0.98, topRadius * 0.96, 0.13, 48);
+        const foamMat = new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.85, transparent: true, opacity: 0.92 });
+        this.foamMesh = new THREE.Mesh(foamGeo, foamMat);
+        this.foamMesh.visible = false;
+        this.foamMesh.renderOrder = 2;
+        this.cocktailGroup.add(this.foamMesh);
+      }
+
+      rebuildIce(iceType) {
+        this.activeIceType = iceType;
+        if (this.iceGroup) this.cocktailGroup.remove(this.iceGroup);
+        this.iceGroup = new THREE.Group();
+        this.cocktailGroup.add(this.iceGroup);
+
+        if (iceType === 'none') return;
+
+        const iceMat = new THREE.MeshPhysicalMaterial({
+          color: 0xe0f2fe,
+          roughness: 0.12,
+          transmission: 0.88,
+          transparent: true,
+          opacity: 0.84,
+          ior: 1.31,
+          thickness: 0.45
+        });
+
+        const spec = this.activeGlassSpec;
+        const baseY = spec.liquidBottomY + 0.32;
+
+        if (iceType === 'sphere') {
+          const r = spec.id === 'martini' ? 0.38 : 0.56;
+          const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 32), iceMat);
+          sphere.position.set(0, baseY + r * 0.65, 0);
+          this.iceGroup.add(sphere);
+        } else if (iceType === 'cubes') {
+          const count = spec.id === 'highball' ? 4 : 3;
+          for (let i = 0; i < count; i++) {
+            const s = spec.id === 'martini' ? 0.35 : 0.48;
+            const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), iceMat);
+            const ang = (i / count) * Math.PI * 2;
+            const spread = spec.id === 'martini' ? 0.16 : 0.30;
+            cube.position.set(Math.cos(ang) * spread, baseY + i * (s * 0.62), Math.sin(ang) * spread);
+            cube.rotation.set(0.3 + i * 0.4, i * 0.8, 0.2 * i);
+            this.iceGroup.add(cube);
+          }
+        } else if (iceType === 'crushed') {
+          for (let i = 0; i < 18; i++) {
+            const s = 0.16 + Math.random() * 0.1;
+            const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), iceMat);
+            const ang = Math.random() * Math.PI * 2;
+            const rad = Math.random() * (spec.id === 'martini' ? 0.35 : 0.65);
+            chip.position.set(Math.cos(ang) * rad, baseY + Math.random() * 0.65, Math.sin(ang) * rad);
+            chip.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+            this.iceGroup.add(chip);
+          }
+        }
+      }
+
+      rebuildGarnishes(garnishSet) {
+        if (this.garnishGroup) this.cocktailGroup.remove(this.garnishGroup);
+        this.garnishGroup = new THREE.Group();
+        this.cocktailGroup.add(this.garnishGroup);
+
+        const { rimY, rimRadius } = this.activeGlassSpec;
+
+        if (garnishSet.has('lime')) {
+          const g = new THREE.Group();
+          const rind = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.42, 0.42, 0.08, 24, 1, false, 0, Math.PI),
+            new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.4 })
+          );
+          const pulp = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.37, 0.37, 0.085, 24, 1, false, 0, Math.PI),
+            new THREE.MeshStandardMaterial({ color: 0xa3e635, roughness: 0.3 })
+          );
+          g.add(rind, pulp);
+          g.rotation.set(Math.PI / 2, 0, -0.35);
+          g.position.set(rimRadius * 0.96, rimY + 0.05, 0);
+          this.garnishGroup.add(g);
+        }
+
+        if (garnishSet.has('mint')) {
+          const cluster = new THREE.Group();
+          const leafMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.45, side: THREE.DoubleSide });
+          for (let i = 0; i < 3; i++) {
+            const leafGeo = new THREE.SphereGeometry(0.24, 16, 12);
+            leafGeo.scale(1.3, 0.08, 0.7);
+            const leaf = new THREE.Mesh(leafGeo, leafMat);
+            leaf.rotation.set(0.3, (i * Math.PI * 2) / 3, 0.4);
+            leaf.position.set(Math.cos(i * 2) * 0.14, 0, Math.sin(i * 2) * 0.14);
+            cluster.add(leaf);
+          }
+          cluster.position.set(-rimRadius * 0.45, rimY - 0.15, rimRadius * 0.35);
+          this.garnishGroup.add(cluster);
+        }
+
+        if (garnishSet.has('cherry')) {
+          const g = new THREE.Group();
+          const stick = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.015, 0.015, 1.35, 8),
+            new THREE.MeshStandardMaterial({ color: 0xfde68a })
+          );
+          stick.rotation.z = -0.45;
+          const berry = new THREE.Mesh(
+            new THREE.SphereGeometry(0.16, 20, 20),
+            new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.15, clearcoat: 1.0 })
+          );
+          berry.position.set(-0.12, -0.25, 0);
+          g.add(stick, berry);
+          g.position.set(-rimRadius * 0.55, rimY + 0.1, -rimRadius * 0.35);
+          this.garnishGroup.add(g);
+        }
+
+        if (garnishSet.has('umbrella')) {
+          const g = new THREE.Group();
+          const shaft = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.015, 0.015, 1.4, 8),
+            new THREE.MeshStandardMaterial({ color: 0xfef3c7 })
+          );
+          const canopy = new THREE.Mesh(
+            new THREE.ConeGeometry(0.55, 0.26, 16, 1, true),
+            new THREE.MeshStandardMaterial({ color: 0xf43f5e, side: THREE.DoubleSide, roughness: 0.6 })
+          );
+          canopy.position.y = 0.65;
+          g.add(shaft, canopy);
+          g.rotation.z = -0.38;
+          g.position.set(rimRadius * 0.45, rimY + 0.25, -rimRadius * 0.45);
+          this.garnishGroup.add(g);
+        }
+      }
+
+      triggerPourEffect(colorHex) {
+        this.pourStreamMat.color.set(colorHex);
+        this.pourStreamMesh.position.y = this.activeGlassSpec.liquidBottomY + 0.2;
+        this.pourStreamMesh.visible = true;
+        this.pourStreamTime = 0.28;
+      }
+
+      triggerMixAnimation(type) {
+        this.shakeType = type;
+        this.shakeAnimTime = 0.85;
+      }
+
+      syncFromSnapshot(snap) {
+        this.targetFillRatio = snap.fillRatio;
+        this.hasSparkle = snap.hasSparkle;
+
+        if (!this.liquidMesh) return;
+        if (snap.items.length === 0) {
+          this.liquidMesh.visible = false;
+          this.foamMesh.visible = false;
+          if (this.bubbleSystem) this.bubbleSystem.visible = false;
+          return;
+        }
+
+        this.liquidMesh.visible = true;
+        const maxOpacity = Math.max(...snap.items.map(x => x.ing.opacity));
+        this.liquidUniforms.uOpacity.value = Math.min(0.95, maxOpacity + 0.08);
+
+        if (snap.mixMode === 'build') {
+          // 按密度从大到小排序（密度大沉底，密度小浮顶），按容量展开色带
+          const sorted = [...snap.items].sort((a, b) => b.ing.density - a.ing.density);
+          const expandedColors = [];
+          sorted.forEach(item => {
+            const slots = Math.max(1, Math.round((item.ml / snap.totalVol) * 10));
+            for (let s = 0; s < slots; s++) expandedColors.push(item.ing.color);
+          });
+          for (let i = 0; i < 10; i++) {
+            const idx = Math.min(expandedColors.length - 1, Math.floor((i / 9) * expandedColors.length));
+            this.liquidUniforms.uColors.value[i].set(expandedColors[idx]);
+            this.liquidUniforms.uStops.value[i] = i / 9;
+          }
+          this.foamMesh.visible = false;
+        } else {
+          // 体积加权 RGB 平均混合
+          let r = 0, g = 0, b = 0;
+          snap.items.forEach(item => {
+            const c = new THREE.Color(item.ing.color);
+            const w = item.ml / snap.totalVol;
+            r += c.r * w; g += c.g * w; b += c.b * w;
+          });
+          const mixed = new THREE.Color(r, g, b);
+          if (snap.mixMode === 'shake') {
+            mixed.lerp(new THREE.Color(0xffffff), 0.14);
+            this.foamMesh.visible = true;
+          } else {
+            this.foamMesh.visible = false;
+          }
+          for (let i = 0; i < 10; i++) {
+            this.liquidUniforms.uColors.value[i].copy(mixed);
+            this.liquidUniforms.uStops.value[i] = i / 9;
+          }
+        }
+      }
+
+      captureSnapshot() {
+        this.renderer.render(this.scene, this.camera);
+        return this.renderer.domElement.toDataURL('image/png');
+      }
+
+      resize() {
+        if (!this.container) return;
+        this.camera.aspect = this.container.clientWidth / this.container.clientHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+      }
+
+      _animate() {
+        requestAnimationFrame(() => this._animate());
+        const dt = this.clock.getDelta();
+        const elapsed = this.clock.getElapsedTime();
+
+        this.liquidUniforms.uTime.value = elapsed;
+        this.currentFillRatio += (this.targetFillRatio - this.currentFillRatio) * 0.14;
+
+        // 倒酒光束动画
+        if (this.pourStreamTime > 0) {
+          this.pourStreamTime -= dt;
+          this.pourStreamMesh.scale.set(
+            Math.max(0.1, this.pourStreamTime * 3.5),
+            1,
+            Math.max(0.1, this.pourStreamTime * 3.5)
+          );
+          if (this.pourStreamTime <= 0) this.pourStreamMesh.visible = false;
+        }
+
+        if (this.liquidMesh && this.liquidMesh.visible) {
+          this.liquidMesh.scale.y = Math.max(0.01, this.currentFillRatio);
+          const spec = this.activeGlassSpec;
+          const curH = spec.liquidMaxHeight * this.currentFillRatio;
+          const topY = spec.liquidBottomY + curH;
+
+          if (this.foamMesh.visible) {
+            this.foamMesh.position.y = topY + 0.04;
+            const rRatio = THREE.MathUtils.lerp(spec.bottomRadius, spec.topRadius, this.currentFillRatio) / spec.topRadius;
+            this.foamMesh.scale.set(rRatio, 1, rRatio);
+          }
+
+          if (this.iceGroup && this.activeIceType !== 'none') {
+            this.iceGroup.position.y = Math.min(curH * 0.45, 0.55) + Math.sin(elapsed * 2.1) * 0.025;
+            this.iceGroup.rotation.y = Math.sin(elapsed * 0.8) * 0.08;
+          }
+
+          if (this.bubbleSystem) {
+            this.bubbleSystem.visible = Boolean(this.hasSparkle && this.currentFillRatio > 0.04);
+            if (this.bubbleSystem.visible) {
+              const posAttr = this.bubbleSystem.geometry.attributes.position;
+              for (let i = 0; i < this.bubbleData.length; i++) {
+                const bd = this.bubbleData[i];
+                bd.yOffset += bd.speed * dt;
+                if (bd.yOffset > 1) bd.yOffset = 0;
+                const y = spec.liquidBottomY + bd.yOffset * curH;
+                const maxR = THREE.MathUtils.lerp(spec.bottomRadius, spec.topRadius, bd.yOffset * this.currentFillRatio) * 0.82;
+                const r = bd.radius * maxR;
+                posAttr.setXYZ(i, Math.cos(bd.angle + elapsed) * r, y, Math.sin(bd.angle + elapsed) * r);
+              }
+              posAttr.needsUpdate = true;
+            }
+          }
+        }
+
+        // 摇和 / 搅拌物理摇曳动画
+        if (this.shakeAnimTime > 0) {
+          this.shakeAnimTime -= dt;
+          const p = Math.max(0, this.shakeAnimTime);
+          if (this.shakeType === 'shake') {
+            this.cocktailGroup.position.y = Math.abs(Math.sin(elapsed * 28)) * 0.34 * p;
+            this.cocktailGroup.rotation.z = Math.sin(elapsed * 32) * 0.16 * p;
+            this.cocktailGroup.rotation.x = Math.cos(elapsed * 26) * 0.10 * p;
+          } else {
+            this.cocktailGroup.rotation.y += dt * 9.0 * p;
+          }
+        } else {
+          this.cocktailGroup.position.y += (0 - this.cocktailGroup.position.y) * 0.15;
+          this.cocktailGroup.rotation.z += (0 - this.cocktailGroup.rotation.z) * 0.15;
+          this.cocktailGroup.rotation.x += (0 - this.cocktailGroup.rotation.x) * 0.15;
+        }
+
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * MODULE 5: PosterGenerator (SVG 五维风味雷达生成器 & 复古小票高清 PNG 合成器)
+     * ============================================================================
+     */
+    class PosterGenerator {
+      static buildRadarSVG(values, size = 200, darkTheme = false) {
+        const cx = size / 2;
+        const cy = size / 2 + 4;
+        const maxR = size * 0.31;
+        const labels = ['烈度', '酸度', '甜度', '草本苦', '气泡'];
+        const gridColor = darkTheme ? 'rgba(255,255,255,0.12)' : '#cbd5e1';
+        const textColor = darkTheme ? '#a1a1aa' : '#475569';
+        const fillCol = darkTheme ? 'rgba(16, 234, 96, 0.28)' : 'rgba(255, 190, 0, 0.35)';
+        const strokeCol = darkTheme ? '#10ea60' : '#d97706';
+
+        let gridSvg = '';
+        for (let lvl = 1; lvl <= 4; lvl++) {
+          const r = (maxR / 4) * lvl;
+          const pts = [];
+          for (let i = 0; i < 5; i++) {
+            const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+            pts.push(`${(cx + Math.cos(ang) * r).toFixed(1)},${(cy + Math.sin(ang) * r).toFixed(1)}`);
+          }
+          gridSvg += `<polygon points="${pts.join(' ')}" fill="none" stroke="${gridColor}" stroke-width="1" />`;
+        }
+
+        let axesSvg = '';
+        const dataPts = [];
+        for (let i = 0; i < 5; i++) {
+          const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+          const x = cx + Math.cos(ang) * maxR;
+          const y = cy + Math.sin(ang) * maxR;
+          axesSvg += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1" />`;
+
+          const lx = cx + Math.cos(ang) * (maxR + (darkTheme ? 15 : 19));
+          const ly = cy + Math.sin(ang) * (maxR + (darkTheme ? 14 : 17));
+          axesSvg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${textColor}" font-size="${darkTheme ? 9.5 : 11}" font-weight="700" text-anchor="middle" dominant-baseline="middle">${labels[i]}</text>`;
+
+          const ratio = Math.min(1, Math.max(0.12, (values[i] || 0) / 10));
+          const dx = cx + Math.cos(ang) * (maxR * ratio);
+          const dy = cy + Math.sin(ang) * (maxR * ratio);
+          dataPts.push(`${dx.toFixed(1)},${dy.toFixed(1)}`);
+        }
+
+        return `
+          <svg viewBox="0 0 ${size} ${size}" class="w-full h-full overflow-visible">
+            ${gridSvg}
+            ${axesSvg}
+            <polygon points="${dataPts.join(' ')}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+        `;
+      }
+
+      static exportPNG(analysis, snapshotDataUrl, onDone) {
+        const poster = document.createElement('canvas');
+        poster.width = 750;
+        poster.height = 1180;
+        const ctx = poster.getContext('2d');
+
+        ctx.fillStyle = '#fafaf9';
+        ctx.fillRect(0, 0, 750, 1180);
+
+        // 顶部票头
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, 750, 88);
+        ctx.fillStyle = '#ffbe00';
+        ctx.font = 'bold 22px "JetBrains Mono", sans-serif';
+        ctx.fillText('3D MIXOLOGY LAB · 灵魂特调鉴定书', 40, 52);
+        ctx.textAlign = 'right';
+        ctx.fillText(analysis.ticketId, 710, 52);
+        ctx.textAlign = 'left';
+
+        // 标题与匹配度
+        ctx.fillStyle = '#d97706';
+        ctx.font = 'bold 24px "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(analysis.badgeText, 375, 145);
+
+        ctx.fillStyle = '#09090b';
+        ctx.font = '900 46px "Noto Serif SC", "PingFang SC", serif';
+        ctx.fillText(analysis.title, 375, 208);
+
+        ctx.fillStyle = '#71717a';
+        ctx.font = '24px "PingFang SC", sans-serif';
+        ctx.fillText(analysis.similarText, 375, 252);
+
+        // 中部卡片底色
+        ctx.fillStyle = '#f4f4f5';
+        ctx.beginPath();
+        ctx.roundRect(40, 285, 670, 340, 24);
+        ctx.fill();
+
+        const img = new Image();
+        img.onload = () => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(60, 305, 300, 300, 18);
+          ctx.clip();
+          ctx.fillStyle = '#09090b';
+          ctx.fillRect(60, 305, 300, 300);
+          const sSize = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - sSize) / 2, (img.height - sSize) / 2, sSize, sSize, 60, 305, 300, 300);
+          ctx.restore();
+
+          // ABV 角标
+          ctx.fillStyle = 'rgba(0,0,0,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(222, 558, 126, 34, 8);
+          ctx.fill();
+          ctx.fillStyle = '#10ea60';
+          ctx.font = 'bold 18px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(analysis.abv, 285, 581);
+
+          // 在右侧绘制原生雷达图
+          this._drawCanvasRadar(ctx, 530, 458, 102, analysis.avgFlavor);
+
+          // 配方列表
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#a1a1aa';
+          ctx.font = 'bold 20px "JetBrains Mono", sans-serif';
+          ctx.fillText('RECIPE 配方构成', 45, 675);
+          ctx.textAlign = 'right';
+          ctx.fillText('VOL / RATIO', 705, 675);
+
+          ctx.strokeStyle = '#d4d4d8';
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.moveTo(45, 692);
+          ctx.lineTo(705, 692);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          let curY = 732;
+          ctx.font = '23px "PingFang SC", sans-serif';
+          analysis.recipeSummary.slice(0, 6).forEach(r => {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#18181b';
+            ctx.fillText(`· ${r.name}`, 45, curY);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#71717a';
+            ctx.fillText(`${r.ml}ml (${r.pct}%)`, 705, curY);
+            curY += 38;
+          });
+
+          // 锐评区
+          const boxY = Math.max(curY + 18, 935);
+          ctx.fillStyle = '#fffbeb';
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(40, boxY, 670, 145, 18);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#78350f';
+          ctx.font = 'bold 22px "PingFang SC", sans-serif';
+          ctx.fillText('🍸 首席调酒师锐评：', 62, boxY + 42);
+
+          ctx.fillStyle = '#3f3f46';
+          ctx.font = '21px "PingFang SC", sans-serif';
+          this._wrapText(ctx, analysis.commentary, 62, boxY + 80, 625, 31);
+
+          const link = document.createElement('a');
+          link.download = `3D调酒实验室_${analysis.title.replace(/[《》]/g, '')}.png`;
+          link.href = poster.toDataURL('image/png');
+          link.click();
+          if (onDone) onDone();
+        };
+        img.src = snapshotDataUrl;
+      }
+
+      static _drawCanvasRadar(ctx, cx, cy, maxR, values) {
+        const labels = ['烈度', '酸度', '甜度', '草本苦', '气泡'];
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.5;
+        for (let lvl = 1; lvl <= 4; lvl++) {
+          const r = (maxR / 4) * lvl;
+          ctx.beginPath();
+          for (let i = 0; i < 5; i++) {
+            const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+            const x = cx + Math.cos(ang) * r;
+            const y = cy + Math.sin(ang) * r;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#52525b';
+        ctx.font = 'bold 17px "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < 5; i++) {
+          const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(ang) * maxR, cy + Math.sin(ang) * maxR);
+          ctx.stroke();
+          ctx.fillText(labels[i], cx + Math.cos(ang) * (maxR + 28), cy + Math.sin(ang) * (maxR + 24));
+        }
+        ctx.beginPath();
+        for (let i = 0; i < 5; i++) {
+          const ratio = Math.min(1, Math.max(0.12, (values[i] || 0) / 10));
+          const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+          const x = cx + Math.cos(ang) * (maxR * ratio);
+          const y = cy + Math.sin(ang) * (maxR * ratio);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(255, 190, 0, 0.36)';
+        ctx.fill();
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      static _wrapText(ctx, text, x, y, maxW, lineH) {
+        let line = '';
+        for (let i = 0; i < text.length; i++) {
+          const test = line + text[i];
+          if (ctx.measureText(test).width > maxW && i > 0) {
+            ctx.fillText(line, x, y);
+            line = text[i];
+            y += lineH;
+          } else {
+            line = test;
+          }
+        }
+        ctx.fillText(line, x, y);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * MODULE 6: MixologyUI (界面交互控制器 - 连接 Engine、Renderer3D 与 SoundFX)
+     * ============================================================================
+     */
+    class MixologyUI {
+      constructor(registry, engine, renderer3D, soundFX) {
+        this.registry = registry;
+        this.engine = engine;
+        this.renderer3D = renderer3D;
+        this.soundFX = soundFX;
+        this.lastAnalysis = null;
+        this.lastSnapshot = null;
+
+        this._renderStaticControls();
+        this._bindEvents();
+        this.engine.subscribe((eventType, snap, payload) => this._onEngineEvent(eventType, snap, payload));
+      }
+
+      _renderStaticControls() {
+        // 1. 灵感预设栏
+        const presetBar = document.getElementById('preset-bar');
+        presetBar.innerHTML = this.registry.getAllPresets().map(p => `
+          <button data-preset-id="${p.id}" class="preset-btn glass-pill px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 flex items-center gap-1.5 shrink-0 cursor-pointer">
+            <span>${p.icon}</span>
+            <span>${p.label}</span>
+          </button>
+        `).join('');
+
+        // 2. 杯型选择器
+        const glassBox = document.getElementById('glassware-selector');
+        glassBox.innerHTML = this.registry.getAllGlassware().map(g => `
+          <button data-glass-id="${g.id}" class="glass-select-btn px-2.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer">
+            ${g.icon} ${g.name}
+          </button>
+        `).join('');
+
+        // 3. 冰块选择器
+        const iceBox = document.getElementById('ice-selector');
+        iceBox.innerHTML = this.registry.getAllIceTypes().map(i => `
+          <button data-ice-id="${i.id}" class="ice-select-btn px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer">
+            ${i.icon} ${i.name}
+          </button>
+        `).join('');
+
+        // 4. 装饰物选择器
+        const garnishBox = document.getElementById('garnish-selector');
+        garnishBox.innerHTML = this.registry.getAllGarnishes().map(g => `
+          <button data-garnish-id="${g.id}" class="garnish-select-btn px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer">
+            ${g.icon} ${g.name}
+          </button>
+        `).join('');
+      }
+
+      _bindEvents() {
+        // 预设按钮
+        document.getElementById('preset-bar').addEventListener('click', e => {
+          const btn = e.target.closest('.preset-btn');
+          if (!btn) return;
+          this.engine.applyPreset(btn.dataset.presetId);
+          this.showToast('✨ 已加载灵感酒谱，可继续自由加料或鉴定');
+        });
+
+        // 音效开关
+        document.getElementById('btn-sound-toggle').addEventListener('click', () => {
+          const on = this.soundFX.toggle();
+          document.getElementById('sound-icon').textContent = on ? '🔊' : '🔇';
+          this.showToast(on ? '🔊 吧台拟真音效已开启' : '🔇 已静音');
+        });
+
+        // 杯型选择
+        document.getElementById('glassware-selector').addEventListener('click', e => {
+          const btn = e.target.closest('.glass-select-btn');
+          if (btn) this.engine.setGlassType(btn.dataset.glassId);
+        });
+
+        // 冰块选择
+        document.getElementById('ice-selector').addEventListener('click', e => {
+          const btn = e.target.closest('.ice-select-btn');
+          if (btn) {
+            this.engine.setIceType(btn.dataset.iceId);
+            if (btn.dataset.iceId !== 'none') this.soundFX.playIceClink();
+          }
+        });
+
+        // 装饰物选择
+        document.getElementById('garnish-selector').addEventListener('click', e => {
+          const btn = e.target.closest('.garnish-select-btn');
+          if (btn) this.engine.toggleGarnish(btn.dataset.garnishId);
+        });
+
+        // 调制手法按钮
+        document.querySelectorAll('.mix-mode-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const mode = btn.dataset.mixMode;
+            if (mode !== 'build' && this.engine.getTotalVolume() === 0) {
+              this.showToast('先往杯子里注入一些原料吧！');
+              return;
+            }
+            this.engine.setMixMode(mode, mode !== 'build');
+          });
+        });
+
+        // 撤销与清空
+        document.getElementById('btn-undo').addEventListener('click', () => {
+          const undone = this.engine.undoLastPour();
+          if (!undone) this.showToast('杯子里还是空的哦');
+          else this.showToast(`已倒出上一份：${undone.ingredient.name} (${undone.ml}ml)`);
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+          this.engine.reset();
+          this.showToast('🥂 已清空酒杯，随时开始新的创作');
+        });
+
+        // 注入剂量切换 (15 / 30 / 45ml)
+        document.querySelectorAll('.pour-ml-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            this.engine.setPourStepMl(Number(btn.dataset.pourMl));
+          });
+        });
+
+        // 分类 Tabs
+        document.querySelectorAll('.cat-tab-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            this.engine.setActiveCategory(btn.dataset.cat);
+          });
+        });
+
+        // 原料网格点击注入
+        document.getElementById('ingredients-grid').addEventListener('click', e => {
+          const card = e.target.closest('.ingredient-card');
+          if (!card) return;
+          const res = this.engine.addPour(card.dataset.ingId);
+          if (!res.ok && res.reason === 'GLASS_FULL') {
+            this.showToast('⚠️ 酒杯已达 300ml 上限！可摇和混合或点击鉴定');
+          }
+        });
+
+        // 完成调酒鉴定
+        document.getElementById('btn-analyze').addEventListener('click', () => {
+          const analysis = this.engine.analyze();
+          if (!analysis) {
+            this.showToast('杯子里还是空的呢！至少加入 1 种原料再鉴定吧 🍸');
+            return;
+          }
+          this.lastAnalysis = analysis;
+          this.lastSnapshot = this.renderer3D.captureSnapshot();
+          this._openResultModal(analysis, this.lastSnapshot);
+        });
+
+        // 弹窗关闭与导出
+        document.getElementById('btn-close-result').addEventListener('click', () => this._closeResultModal());
+        document.getElementById('btn-continue-mix').addEventListener('click', () => this._closeResultModal());
+
+        document.getElementById('btn-download-poster').addEventListener('click', () => {
+          if (!this.lastAnalysis || !this.lastSnapshot) return;
+          PosterGenerator.exportPNG(this.lastAnalysis, this.lastSnapshot, () => {
+            this.showToast('📸 高清酒单鉴定海报已生成并开始下载！');
+          });
+        });
+
+        // 复制分享码 (使用兼容 iframe 的 execCommand 降级方案)
+        document.getElementById('btn-copy-code').addEventListener('click', () => {
+          if (!this.lastAnalysis) return;
+          const textarea = document.createElement('textarea');
+          textarea.value = this.lastAnalysis.shareCode;
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textarea);
+          this.showToast('📋 酒谱分享码已复制，快发给好友还原吧！');
+        });
+
+        // 导入酒谱弹窗逻辑
+        const importModal = document.getElementById('import-modal');
+        document.getElementById('btn-import-code').addEventListener('click', () => {
+          document.getElementById('import-code-input').value = '';
+          importModal.classList.remove('hidden');
+          importModal.classList.add('flex');
+        });
+        const closeImport = () => {
+          importModal.classList.add('hidden');
+          importModal.classList.remove('flex');
+        };
+        document.getElementById('btn-close-import').addEventListener('click', closeImport);
+        document.getElementById('btn-cancel-import').addEventListener('click', closeImport);
+        document.getElementById('btn-confirm-import').addEventListener('click', () => {
+          const val = document.getElementById('import-code-input').value;
+          if (this.engine.importRecipeCode(val)) {
+            closeImport();
+            this.showToast('🎉 成功还原好友的 3D 特调配方！');
+          } else {
+            this.showToast('❌ 无效的酒谱分享码，请检查是否复制完整');
+          }
+        });
+      }
+
+      _onEngineEvent(eventType, snap, payload) {
+        if (eventType === 'POUR_ADDED') {
+          this.renderer3D.triggerPourEffect(payload.ingredient.color);
+          this.soundFX.playPour(payload.ingredient.sparkle);
+        } else if (eventType === 'GLASS_CHANGED') {
+          this.renderer3D.rebuildGlass(snap.glassType);
+          this.renderer3D.rebuildIce(snap.iceType);
+          this.renderer3D.rebuildGarnishes(snap.garnishes);
+        } else if (eventType === 'ICE_CHANGED') {
+          this.renderer3D.rebuildIce(snap.iceType);
+        } else if (eventType === 'GARNISH_CHANGED') {
+          this.renderer3D.rebuildGarnishes(snap.garnishes);
+        } else if (eventType === 'MIX_MODE_CHANGED' && payload.triggerAnim) {
+          this.renderer3D.triggerMixAnimation(payload.mode);
+          if (payload.mode === 'shake') {
+            this.soundFX.playShake();
+            this.showToast('🧊 剧烈摇和！酒液充分融合并打出绵密泡沫');
+          } else if (payload.mode === 'stir') {
+            this.soundFX.playIceClink();
+            this.showToast('🥄 吧勺轻柔搅拌，酒液呈现丝滑统一色泽');
+          }
+        } else if (eventType === 'PRESET_APPLIED') {
+          this.renderer3D.rebuildGlass(snap.glassType);
+          this.renderer3D.rebuildIce(snap.iceType);
+          this.renderer3D.rebuildGarnishes(snap.garnishes);
+          if (snap.mixMode === 'shake') {
+            this.renderer3D.triggerMixAnimation('shake');
+            this.soundFX.playShake();
+          }
+        }
+
+        this.renderer3D.syncFromSnapshot(snap);
+        this._syncHUD(snap);
+      }
+
+      _syncHUD(snap) {
+        // 容量 & ABV
+        document.getElementById('hud-volume').textContent = snap.totalVol;
+        document.getElementById('hud-volume-bar').style.width = `${snap.fillRatio * 100}%`;
+        document.getElementById('hud-abv').textContent = snap.abv.toFixed(1);
+        document.getElementById('hud-layer-count').textContent = `${snap.totalVol} / ${snap.maxVolumeMl}ml`;
+        document.getElementById('hud-match-name').textContent = snap.liveMatchName;
+
+        const modeMap = { build: '🌈 直调分层', stir: '🥄 吧勺搅拌', shake: '🫧 摇和起泡' };
+        document.getElementById('hud-mode-label').textContent = modeMap[snap.mixMode] || '🌈 直调分层';
+
+        // 杯型高亮
+        document.querySelectorAll('.glass-select-btn').forEach(btn => {
+          const active = btn.dataset.glassId === snap.glassType;
+          btn.className = active
+            ? 'glass-select-btn px-2.5 py-1.5 rounded-xl text-xs font-bold bg-[#ffbe00]/20 text-[#ffbe00] border border-[#ffbe00]/50 transition cursor-pointer'
+            : 'glass-select-btn px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition cursor-pointer';
+        });
+
+        // 冰块高亮
+        document.querySelectorAll('.ice-select-btn').forEach(btn => {
+          const active = btn.dataset.iceId === snap.iceType;
+          btn.className = active
+            ? 'ice-select-btn px-2.5 py-1.5 rounded-xl text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-400/50 transition cursor-pointer'
+            : 'ice-select-btn px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/[0.03] text-zinc-400 border border-white/[0.06] hover:text-zinc-200 transition cursor-pointer';
+        });
+
+        // 装饰高亮
+        document.querySelectorAll('.garnish-select-btn').forEach(btn => {
+          const active = snap.garnishes.has(btn.dataset.garnishId);
+          btn.className = active
+            ? 'garnish-select-btn px-2.5 py-1.5 rounded-xl text-xs font-bold bg-[#10ea60]/20 text-[#10ea60] border border-[#10ea60]/50 transition cursor-pointer'
+            : 'garnish-select-btn px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/[0.03] text-zinc-400 border border-white/[0.06] hover:text-zinc-200 transition cursor-pointer';
+        });
+
+        // 调制手法按钮高亮
+        document.querySelectorAll('.mix-mode-btn').forEach(btn => {
+          const active = btn.dataset.mixMode === snap.mixMode;
+          btn.className = active
+            ? 'mix-mode-btn px-3 py-2 rounded-xl text-xs font-bold bg-[#ffbe00]/20 text-[#ffbe00] border border-[#ffbe00]/50 transition flex items-center gap-1.5 cursor-pointer'
+            : 'mix-mode-btn px-3 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition flex items-center gap-1.5 cursor-pointer';
+        });
+
+        // 注入剂量按钮高亮
+        document.querySelectorAll('.pour-ml-btn').forEach(btn => {
+          const active = Number(btn.dataset.pourMl) === snap.pourStepMl;
+          btn.className = active
+            ? 'pour-ml-btn px-2 py-1 rounded-lg text-[11px] font-mono font-bold bg-[#10ea60] text-zinc-950 transition cursor-pointer'
+            : 'pour-ml-btn px-2 py-1 rounded-lg text-[11px] font-mono font-medium text-zinc-400 hover:text-white transition cursor-pointer';
+        });
+
+        // 分类 Tabs 高亮
+        document.querySelectorAll('.cat-tab-btn').forEach(btn => {
+          const active = btn.dataset.cat === snap.activeCategory;
+          btn.className = active
+            ? 'cat-tab-btn py-2 px-2 rounded-xl text-xs font-bold bg-[#ffbe00] text-zinc-950 shadow transition cursor-pointer'
+            : 'cat-tab-btn py-2 px-2 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white transition cursor-pointer';
+        });
+
+        // 渲染当前分类原料卡片
+        const grid = document.getElementById('ingredients-grid');
+        const list = this.registry.getIngredientsByCategory(snap.activeCategory);
+        grid.innerHTML = list.map(item => `
+          <button data-ing-id="${item.id}" class="ingredient-card glass-pill p-3 rounded-2xl text-left flex flex-col justify-between gap-1.5 cursor-pointer group">
+            <div class="flex items-center justify-between w-full">
+              <span class="w-3.5 h-3.5 rounded-full border border-white/30 shadow-inner shrink-0" style="background-color: ${item.color};"></span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/50 text-zinc-300 border border-white/5">${item.abv > 0 ? item.abv + '% ABV' : '0° 无醇'}</span>
+            </div>
+            <div>
+              <div class="text-xs sm:text-[13px] font-bold text-zinc-100 group-hover:text-[#ffbe00] transition">${item.name}</div>
+              <div class="text-[11px] text-zinc-400 line-clamp-1 mt-0.5">${item.desc}</div>
+            </div>
+          </button>
+        `).join('');
+
+        // 渲染配方胶囊条
+        const pillsBox = document.getElementById('hud-recipe-pills');
+        if (snap.items.length === 0) {
+          pillsBox.innerHTML = `
+            <span class="text-xs text-zinc-400 bg-zinc-950/75 px-3 py-1 rounded-full border border-white/[0.07]">
+              👈 从右侧自由选择任意原料注入酒杯（当前单次 ${snap.pourStepMl}ml）
+            </span>`;
+        } else {
+          const grouped = new Map();
+          snap.items.forEach(x => {
+            if (!grouped.has(x.id)) grouped.set(x.id, { ing: x.ing, ml: 0 });
+            grouped.get(x.id).ml += x.ml;
+          });
+          pillsBox.innerHTML = Array.from(grouped.values()).map(({ ing, ml }) => `
+            <span class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-zinc-950/85 text-zinc-100 border border-white/10 shadow-sm">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${ing.color}"></span>
+              <span>${ing.name}</span>
+              <span class="text-[#ffbe00] font-mono font-bold">${ml}ml</span>
+            </span>
+          `).join('');
+        }
+
+        // 更新实时 5D SVG 雷达与风味进度条
+        document.getElementById('live-radar-svg-box').innerHTML = PosterGenerator.buildRadarSVG(snap.avgFlavor, 150, true);
+        const dimNames = ['酒精度', '酸度', '甜度', '草本苦', '气泡感'];
+        const dimColors = ['bg-[#ffbe00]', 'bg-[#10ea60]', 'bg-rose-400', 'bg-purple-400', 'bg-sky-400'];
+        document.getElementById('flavor-bars-summary').innerHTML = dimNames.map((name, idx) => {
+          const val = snap.avgFlavor[idx] || 0;
+          return `
+            <div class="flex items-center gap-2">
+              <span class="w-10 text-zinc-400 shrink-0">${name}</span>
+              <div class="flex-1 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                <div class="h-full ${dimColors[idx]} transition-all duration-300" style="width: ${val * 10}%"></div>
+              </div>
+              <span class="w-6 text-right font-mono text-zinc-300">${val.toFixed(1)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      _openResultModal(analysis, snapshotUrl) {
+        document.getElementById('modal-ticket-id').textContent = analysis.ticketId;
+        document.getElementById('modal-badge').textContent = analysis.badgeText;
+        document.getElementById('modal-drink-name').textContent = analysis.title;
+        document.getElementById('modal-similar-classic').textContent = analysis.similarText;
+        document.getElementById('modal-snapshot').src = snapshotUrl;
+        document.getElementById('modal-abv-tag').textContent = analysis.abv;
+        document.getElementById('modal-commentary').textContent = analysis.commentary;
+        document.getElementById('modal-share-code').textContent = analysis.shareCode;
+
+        document.getElementById('modal-radar-box').innerHTML = PosterGenerator.buildRadarSVG(analysis.avgFlavor, 210, false);
+
+        document.getElementById('modal-recipe-list').innerHTML = analysis.recipeSummary.map(r => `
+          <div class="flex justify-between items-center">
+            <span class="font-medium">· ${r.name}</span>
+            <span class="font-mono text-zinc-500">${r.ml}ml (${r.pct}%)</span>
+          </div>
+        `).join('');
+
+        const modal = document.getElementById('result-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      _closeResultModal() {
+        const modal = document.getElementById('result-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      showToast(msg) {
+        const box = document.getElementById('toast-container');
+        const text = document.getElementById('toast-text');
+        text.textContent = msg;
+        box.classList.remove('opacity-0', '-translate-y-2');
+        box.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => {
+          box.classList.remove('opacity-100', 'translate-y-0');
+          box.classList.add('opacity-0', '-translate-y-2');
+        }, 2300);
+      }
+    }
+
+    // ============================================================================
+    // APPLICATION BOOTSTRAP (实例化并挂载全局调试命名空间 window.MixologyApp)
+    // ============================================================================
+    window.onload = function () {
+      const registry = new MixologyRegistry();
+      const engine = new MixologyEngine(registry);
+      const soundFX = new MixologySoundFX();
+      const renderer3D = new MixologyRenderer3D(document.getElementById('canvas-container'), registry);
+      const ui = new MixologyUI(registry, engine, renderer3D, soundFX);
+
+      // 暴露全局命名空间，方便后续二次开发或通过控制台动态注入新原料/新酒谱
+      window.MixologyApp = { registry, engine, renderer3D, soundFX, ui };
+
+      // 初始预调一杯经典渐变《龙舌兰日出》展示视觉张力
+      engine.applyPreset('tequila_sunrise');
+    };
+  </script>
+</body>
+</html>

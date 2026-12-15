@@ -1,0 +1,30 @@
+import type { Preset } from './types';
+
+type Formula = [id: string, label: string, glass: string, ice: Preset['ice'], mix: Preset['mixMode'],
+  garnish: Preset['garnish'], portions: [string, number][]];
+
+const formulas: Formula[] = [
+  ['negroni','内格罗尼','rocks','block','stir',['orange-peel'],[['gin',30],['campari',30],['sweet-vermouth',30]]],
+  ['manhattan','曼哈顿','martini','none','stir',['cherry'],[['whiskey',50],['sweet-vermouth',20],['bitters-angostura',1]]],
+  ['dry-martini','干马天尼','martini','none','stir',['olive-pick'],[['gin',60],['dry-vermouth',10]]],
+  ['paloma','帕洛玛','highball','cubes','build',['lime','rim-salt'],[['tequila',45],['lime-juice',15],['grapefruit',75],['soda',45]]],
+  ['dark-n-stormy','黑暗风暴','highball','cubes','build',['lime'],[['ginger-beer',100],['dark-rum',60]]],
+  ['mint-julep','薄荷朱利普','rocks','crushed','build',['mint'],[['whiskey',60],['simple-syrup',10]]],
+  ['gin-tonic','金汤力','highball','cubes','build',['lime'],[['gin',45],['tonic',120]]],
+  ['margarita','玛格丽特','martini','none','shake',['lime','rim-salt'],[['tequila',45],['cointreau',20],['lime-juice',25]]],
+  ['whiskey-sour','威士忌酸','rocks','block','shake',['cherry'],[['whiskey',60],['lemon-juice',30],['simple-syrup',15],['egg-white',15]]],
+  ['espresso-martini','浓缩咖啡马天尼','martini','none','shake',[],[['vodka',45],['coffee',30],['kahlua',20]]],
+  ['cuba-libre','自由古巴','highball','cubes','build',['lime'],[['white-rum',45],['lime-juice',15],['cola',120]]],
+  ['daiquiri','得其利','martini','none','shake',['lime'],[['white-rum',60],['lime-juice',25],['simple-syrup',15]]],
+  ['black-russian','黑俄罗斯','rocks','sphere','stir',[],[['vodka',50],['kahlua',25]]],
+  ['white-russian','白俄罗斯','rocks','cubes','build',[],[['vodka',45],['kahlua',30],['cream',30]]],
+  ['moscow-mule','莫斯科骡子','highball','cubes','build',['mint','lime'],[['vodka',45],['lime-juice',15],['ginger-beer',120]]],
+  ['cosmopolitan','大都会','martini','none','shake',['lime'],[['vodka',40],['cointreau',15],['cranberry',30],['lime-juice',15]]],
+  ['sidecar','边车','martini','none','shake',['rim-sugar'],[['brandy',50],['cointreau',20],['lemon-juice',20]]],
+  ['screwdriver','螺丝起子','highball','cubes','stir',[],[['vodka',45],['orange-juice',105]]]
+];
+
+export const classics: Preset[] = formulas.map(([id,label,glass,ice,mixMode,garnish,portions]) => ({
+  id, label, glass, ice, mixMode, garnish, icon: '◇',
+  pours: portions.map(([id,ml]) => ({ id,ml }))
+}));
