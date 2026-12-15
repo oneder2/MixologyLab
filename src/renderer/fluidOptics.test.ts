@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { MixologyRegistry } from '../registry/MixologyRegistry';
 import { buildFluidColumn, type FluidBin } from './fluidColumn';
-import { opticalProfile } from './fluidOptics';
+import { opticalProfile, interfaceMotion } from './fluidOptics';
 import { liquidHeight } from './liquidHeight';
 
 const registry = new MixologyRegistry();
@@ -52,4 +52,13 @@ it('keeps a similar visible transition width in straight and tapered glasses', (
   const straight = width(opticalProfile(bins,1,1));
   const cone = width(opticalProfile(bins,.18,1.2),.18,1.2);
   expect(Math.abs(cone-straight)).toBeLessThan(.02);
+});
+
+it('keeps cream wisps near the coffee boundary and excludes oil', () => {
+  const cup = opticalProfile(profile(['coffee',90],['cream',90],['chili-oil',20]),1,1);
+  const at = (i: number) => interfaceMotion(cup,i);
+  expect(at(58).cloud).toBeGreaterThan(.35);
+  expect(at(16).cloud).toBe(0);
+  expect(at(96).cloud).toBe(0);
+  expect(at(115).travel).toBe(0);
 });

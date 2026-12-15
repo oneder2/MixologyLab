@@ -89,11 +89,10 @@ export class MixologyRegistry {
     });
 
     for (const pattern of [
-      { id: 'smooth', name: '澄澈素面', desc: '通透无饰，直看酒液本色' },
       { id: 'vertical-ribs', name: '竖棱光纹', desc: '纵向折射条纹，复古爵士感' },
       { id: 'diamond-cut', name: '钻石切面', desc: '威士忌水晶雕花，光影星芒' },
       { id: 'hammered', name: '手工锤目', desc: '日式手工水波纹理，温润质感' },
-      { id: 'frosted-mist', name: '冰霜雾面', desc: '柔和漫反射，自带冰镇雾感' }
+      { id: 'smooth', name: '澄澈素面', desc: '通透无饰，直看酒液本色' }
     ] satisfies GlassPatternSpec[]) this.registerGlassPattern(pattern);
 
     for (const item of [
@@ -243,7 +242,7 @@ export class MixologyRegistry {
         badge: '雪克摇和',
         tagline: '宝石蓝柑橘与菠萝果香，夏日微醺名片',
         glass: 'martini',
-        glassPattern: 'smooth',
+        glassPattern: 'vertical-ribs',
         ice: 'none',
         garnish: ['lime', 'umbrella'],
         mixMode: 'shake',

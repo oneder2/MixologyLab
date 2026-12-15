@@ -55,3 +55,24 @@ it('recognizes classic proportions independently of order, label or repeated pou
   engine.addPour('cola',120);
   expect(engine.getSnapshot().liveMatchName).not.toBe('玛格丽特');
 });
+
+it('keeps old plain glasses clear and only restores frost on tempered ice', () => {
+  const engine = new MixologyEngine(registry);
+  const restore = (options: object) => {
+    const payload = { p: [['gin',30]], ...options };
+    expect(engine.importRecipeCode('MIX-'+btoa(JSON.stringify(payload)))).toBe(true);
+    return engine.getSnapshot();
+  };
+  expect(restore({i:'none',it:1})).toMatchObject({glassPattern:'smooth',iceTempered:0});
+  expect(restore({i:'cubes',gp:'frosted-mist'})).toMatchObject({glassPattern:'vertical-ribs',iceTempered:0});
+  expect(restore({i:'sphere',gp:'frosted-mist',it:.68}).iceTempered).toBe(.68);
+  engine.setGlassPattern('diamond-cut');
+  engine.setGlassType('martini');
+  const copy = new MixologyEngine(registry);
+  expect(copy.importRecipeCode(engine.exportRecipeCode())).toBe(true);
+  expect(copy.getSnapshot()).toMatchObject({glassPattern:'diamond-cut',iceTempered:.68});
+  copy.setIceType('block');
+  expect(copy.getSnapshot().iceTempered).toBe(0);
+  copy.setIceType('none');
+  expect(copy.temperIce()).toBe(0);
+});

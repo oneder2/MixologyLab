@@ -58,11 +58,6 @@ export function getPatternAsset(pattern: GlassPattern): string {
           return `<ellipse cx="${x}" cy="${y}" rx="12" ry="10"/>`;
         }).join('')}
       </g>
-    `,
-    'frosted-mist': `
-      <defs><radialGradient id="f" cx="50%" cy="45%" r="65%"><stop offset="0%" stop-color="#e0f2fe" stop-opacity=".35"/><stop offset="100%" stop-color="#94a3b8" stop-opacity=".06"/></radialGradient></defs>
-      <rect width="160" height="100" fill="url(#f)"/>
-      <circle cx="42" cy="36" r="24" fill="#fff" fill-opacity=".1"/><circle cx="112" cy="64" r="30" fill="#bae6fd" fill-opacity=".12"/>
     `
   };
   return toDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100">${art[pattern]}</svg>`);

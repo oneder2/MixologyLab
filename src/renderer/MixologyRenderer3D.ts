@@ -1,8 +1,10 @@
+import { DEFAULT_GLASS_PATTERN } from '../registry/types';
+import { attachFrost } from './glassFrost';
 import { pourPath, strainPose } from './pourPath';
 import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
-import { opticalProfile } from './fluidOptics';
+import { opticalProfile, interfaceMotion } from './fluidOptics';
 import { liquidHeight } from './liquidHeight';
 import { RenderBudget } from './RenderBudget';
 import * as THREE from 'three';
@@ -239,39 +241,14 @@ function createRadialTexture(innerColor: string, midColor: string, outerColor: s
 
 function createGlassPatternTextures(pattern: GlassPattern): {
   normalMap?: THREE.CanvasTexture;
-  roughnessMap?: THREE.CanvasTexture;
 } {
   if (pattern === 'smooth') return {};
 
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-
-  if (pattern === 'frosted-mist') {
-    const img = ctx.createImageData(size, size);
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      const frostEnvelope = 0.45 + 0.55 * Math.sin(Math.min(1, v * 1.15) * Math.PI);
-      for (let x = 0; x < size; x++) {
-        const grain = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
-        const droplet = Math.sin(x * 0.28) * Math.cos(y * 0.24) > 0.86 ? 55 : 0;
-        const val = Math.min(255, Math.max(85, Math.floor((145 + Math.abs(grain) * 75 - droplet) * frostEnvelope)));
-        const idx = (y * size + x) * 4;
-        img.data[idx] = val;
-        img.data[idx + 1] = val;
-        img.data[idx + 2] = val;
-        img.data[idx + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    const roughnessMap = new THREE.CanvasTexture(canvas);
-    roughnessMap.wrapS = THREE.RepeatWrapping;
-    roughnessMap.wrapT = THREE.RepeatWrapping;
-    roughnessMap.repeat.set(3, 1.4);
-    return { roughnessMap };
-  }
 
   const height = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
@@ -313,8 +290,8 @@ function createGlassPatternTextures(pattern: GlassPattern): {
       const r = height[y * size + ((x + 1) % size)];
       const u = height[((y - 1 + size) % size) * size + x];
       const d = height[((y + 1) % size) * size + x];
-      const nx = (l - r) * strength;
-      const ny = (u - d) * strength;
+      const nx = (l - r) * strength * .5;
+      const ny = (u - d) * strength * .5;
       const nz = 1.0;
       const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
       const idx = (y * size + x) * 4;
@@ -351,12 +328,16 @@ function writePremultipliedFluidBins(bins: readonly FluidBin[], targetData: Uint
   }
   for (let i = 0; i < FLUID_BINS; i++) {
     const b = bins[Math.min(i, bins.length - 1)];
-    const idx = i * 4;
+    const idx = i * 8;
     const alpha = Math.min(1, Math.max(0.05, b.a));
     targetData[idx] = Math.round(Math.min(1, Math.max(0, b.r * alpha)) * 255);
     targetData[idx + 1] = Math.round(Math.min(1, Math.max(0, b.g * alpha)) * 255);
     targetData[idx + 2] = Math.round(Math.min(1, Math.max(0, b.b * alpha)) * 255);
     targetData[idx + 3] = Math.round(alpha * 255);
+    // Second texel stores local mobility and scattering. Updated only on edits.
+    const motion = interfaceMotion(bins, i);
+    targetData[idx + 4] = Math.round(motion.travel * 255);
+    targetData[idx + 5] = Math.round(motion.cloud * 255);
   }
 }
 
@@ -408,7 +389,9 @@ export class MixologyRenderer3D {
   private readonly effects = new THREE.Group();
 
   private activeGlassSpec: Glassware;
-  private activeGlassPattern: GlassPattern = 'smooth';
+  private activeGlassPattern: GlassPattern = DEFAULT_GLASS_PATTERN;
+  private readonly frost = { value: 0 };
+  private readonly touch = matchMedia('(pointer: coarse)').matches;
   private glassMesh?: THREE.Mesh;
   private crystalBaseMesh?: THREE.Mesh;
   private causticDisc?: THREE.Mesh;
@@ -430,12 +413,12 @@ export class MixologyRenderer3D {
 
   private readonly bubbleData: BubbleParticle[] = [];
   private readonly revealParticleData: { angle: number; radius: number; y: number; speed: number }[] = [];
-  private readonly patternTextures = new Map<GlassPattern, { normalMap?: THREE.CanvasTexture; roughnessMap?: THREE.CanvasTexture }>();
+  private readonly patternTextures = new Map<GlassPattern, { normalMap?: THREE.CanvasTexture }>();
   private readonly garnishNodes = new Map<GarnishKind, GarnishAnimNode>();
 
-  private readonly fluidStartData = new Uint8Array(FLUID_BINS * 4);
+  private readonly fluidStartData = new Uint8Array(FLUID_BINS * 8);
   private readonly fluidStartTex: THREE.DataTexture;
-  private readonly fluidProfileData = new Uint8Array(FLUID_BINS * 4);
+  private readonly fluidProfileData = new Uint8Array(FLUID_BINS * 8);
   private readonly fluidProfileTex: THREE.DataTexture;
   private currentFluidBins: FluidBin[] = [];
   private startFluidBins: FluidBin[] = [];
@@ -575,14 +558,14 @@ export class MixologyRenderer3D {
     this.controls.maxAzimuthAngle = Math.PI * 0.4;
     this.controls.autoRotateSpeed = 0.85;
 
-    this.fluidStartTex = new THREE.DataTexture(this.fluidStartData, 1, FLUID_BINS, THREE.RGBAFormat);
+    this.fluidStartTex = new THREE.DataTexture(this.fluidStartData, 2, FLUID_BINS, THREE.RGBAFormat);
     this.fluidStartTex.minFilter = THREE.LinearFilter;
     this.fluidStartTex.magFilter = THREE.LinearFilter;
     this.fluidStartTex.wrapS = THREE.ClampToEdgeWrapping;
     this.fluidStartTex.wrapT = THREE.ClampToEdgeWrapping;
     this.fluidStartTex.needsUpdate = true;
 
-    this.fluidProfileTex = new THREE.DataTexture(this.fluidProfileData, 1, FLUID_BINS, THREE.RGBAFormat);
+    this.fluidProfileTex = new THREE.DataTexture(this.fluidProfileData, 2, FLUID_BINS, THREE.RGBAFormat);
     this.fluidProfileTex.minFilter = THREE.LinearFilter;
     this.fluidProfileTex.magFilter = THREE.LinearFilter;
     this.fluidProfileTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -686,7 +669,6 @@ export class MixologyRenderer3D {
     this.controls.dispose();
     this.patternTextures.forEach((tex) => {
       tex.normalMap?.dispose();
-      tex.roughnessMap?.dispose();
     });
     disposeObject3D(this.scene);
     this.renderer.dispose();
@@ -752,6 +734,8 @@ export class MixologyRenderer3D {
   presentServing(snapshot: EngineSnapshot) {
     this.cancelPourEffects(snapshot.vesselMode);
     this.syncFromSnapshot(snapshot);
+    this.endFan();
+    this.frost.value = this.iceTempered;
     this.currentFillRatio = this.targetFillRatio;
     this.currentFoamLevel = this.targetFoamLevel;
     this.fluidAnim = undefined;
@@ -925,7 +909,11 @@ export class MixologyRenderer3D {
     if (iceChanged) {
       this.rebuildIce(snapshot.iceType, true);
     }
-    this.iceTempered = snapshot.iceTempered;
+    this.iceTempered = snapshot.iceType === 'none' ? 0 : snapshot.iceTempered;
+    if (!this.iceTempered || this.motionPreference.matches) {
+      this.frost.value = this.iceTempered;
+      this.endFan();
+    }
     this.applyIceTemperingVisual();
     this.rebuildGarnishes(snapshot.garnishes);
     this.updateShakerLiquid(snapshot);
@@ -1232,6 +1220,7 @@ export class MixologyRenderer3D {
       side: THREE.FrontSide,
       depthWrite: false
     });
+    attachFrost(glassMat, spec, this.frost);
     this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
     this.glassMesh.renderOrder = 6;
     this.cocktailGroup.add(this.glassMesh);
@@ -1257,8 +1246,8 @@ export class MixologyRenderer3D {
         transparent: true,
         opacity: 0.18,
         ior: 1.58,
-        dispersion: 1.05,
-        iridescence: 0.26,
+        dispersion: this.touch ? 0 : 1.05,
+        iridescence: this.touch ? 0 : 0.26,
         thickness: 0.65,
         envMapIntensity: 2.8,
         depthWrite: false
@@ -1378,13 +1367,22 @@ export class MixologyRenderer3D {
           }
           // Pin both endpoints. A small float cannot shake the bottom of the glass.
           float envelope = smoothstep(0., .12, min(vHeight, 1.-vHeight));
-          float plume = fbm * (.007 + flow * .045) * envelope;
+          vec2 motion = texture2D(uFluidProfile, vec2(.75,vHeight)).rg;
+          float plume = fbm * (.022 * motion.r + flow * .045) * envelope;
+          // Stretched wisps at cloudy interfaces. Avoid moving a homogeneous
+          // batch, including stirred cream, or bleeding through a thin float.
+          if (motion.g > .001) {
+            vec3 q = vLocalPos * vec3(3.6, 1.35, 3.6);
+            q.y += .12*uTime + fbm*.48;
+            float curl = fluidFbm(q, uTime*.19);
+            plume += motion.g * (.044*curl + .026*fbm) * envelope;
+          }
           float phase = vHeight * 10.5 - uTime * 8.5;
           float swirlWave = (vLocalPos.x * cos(phase) + vLocalPos.z * sin(phase))
                           * (.13 * uSwirlEnergy + .032 * flow) * envelope;
           float h = clamp(vHeight + plume + swirlWave, 0.005, 0.995);
 
-          vec4 pTarget = texture2D(uFluidProfile, vec2(.5,h));
+          vec4 pTarget = texture2D(uFluidProfile, vec2(.25,h));
           vec4 premul = pTarget;
 
           // Animate between volume profiles using local surface coordinates.
@@ -1394,7 +1392,7 @@ export class MixologyRenderer3D {
             float injected = smoothstep(0.0, .45, p);
             float stretch = uFluidMode > 0.5 && uFluidMode < 3.5
               ? 1.0 + injected * uNewFrac / max(.001, 1.0-uNewFrac) : 1.0;
-            vec4 pStart = texture2D(uFluidStart, vec2(.5,h*stretch));
+            vec4 pStart = texture2D(uFluidStart, vec2(.25,h*stretch));
             float jet = smoothstep(0.0,.15,p) * min(1.,uNewFrac*12.);
 
             if (uFluidMode > 0.5 && uFluidMode < 1.5) {
@@ -1453,7 +1451,7 @@ export class MixologyRenderer3D {
               float spiralPhase = ang * 2.0 + vHeight * 9.0 - uTime * 9.0 + fbm * 2.5;
               float ribbonArm = mix(0.5, 0.5 + 0.5 * sin(spiralPhase), wallMask);
               float twistShift = sin(spiralPhase) * 0.18 * wallMask * (1.0 - pEase) * sin(p * 3.14159);
-              vec4 pTwistedStart = texture2D(uFluidStart, vec2(.5,h + twistShift));
+              vec4 pTwistedStart = texture2D(uFluidStart, vec2(.25,h + twistShift));
               float midDist = abs(vHeight - 0.52);
               float vortexT = smoothstep(midDist * 0.35 + (1.0 - ribbonArm) * 0.22, 0.58 + midDist * 0.40, p);
               premul = mix(pTwistedStart, pTarget, clamp(max(vortexT, smoothstep(0.84, 1.0, p)), 0.0, 1.0));
@@ -1576,7 +1574,7 @@ export class MixologyRenderer3D {
           spec.topRadius,
           Math.max(0, Math.min(1, (by - spec.liquidBottomY) / Math.max(0.2, spec.liquidMaxHeight)))
         );
-        if (pattern !== 'smooth' && pattern !== 'frosted-mist' && by > minCutY && by < maxCutY && r > expectedOuterR * 0.98) {
+        if (pattern !== 'smooth' && by > minCutY && by < maxCutY && r > expectedOuterR * 0.98) {
           const ang = Math.atan2(bz, bx);
           const v = (by - minCutY) / Math.max(0.2, maxCutY - minCutY);
           const env = Math.sin(Math.min(1, Math.max(0, v)) * Math.PI);
@@ -1620,10 +1618,7 @@ export class MixologyRenderer3D {
           : 0;
 
     mat.normalMap = cached.normalMap ?? null;
-    mat.normalScale.set(scaleVal, scaleVal);
-    mat.clearcoatNormalMap = cached.normalMap ?? null;
-    mat.clearcoatNormalScale.set(scaleVal * 0.9, scaleVal * 0.9);
-    mat.roughnessMap = cached.roughnessMap ?? null;
+    mat.normalScale.setScalar(scaleVal * .48);
 
     if (pattern === 'smooth') {
       // Completely glossy mirror-clear crystal (zero matte haze!)
@@ -1637,28 +1632,23 @@ export class MixologyRenderer3D {
       mat.iridescence = 0.2;
       mat.envMapIntensity = 3.1;
       mat.side = THREE.FrontSide;
-    } else if (pattern === 'frosted-mist') {
-      mat.roughness = 0.42;
-      mat.clearcoat = 0.25;
-      mat.clearcoatRoughness = 0.35;
-      mat.metalness = 0.01;
-      mat.transmission = 0.86;
-      mat.opacity = 0.52;
-      mat.dispersion = 0.3;
-      mat.iridescence = 0.1;
-      mat.envMapIntensity = 1.6;
-      mat.side = THREE.DoubleSide;
     } else {
       mat.roughness = 0.02;
-      mat.clearcoat = 1.0;
-      mat.clearcoatRoughness = 0.02;
-      mat.metalness = 0.08;
-      mat.transmission = 0.92;
-      mat.opacity = 0.42;
+      mat.clearcoat = 0;
+      mat.metalness = .01;
+      mat.transmission = .97;
+      mat.opacity = .31;
       mat.dispersion = pattern === 'diamond-cut' ? 1.1 : 0.85;
       mat.iridescence = pattern === 'diamond-cut' ? 0.42 : 0.32;
-      mat.envMapIntensity = 2.65;
+      mat.envMapIntensity = 1.6;
       mat.side = THREE.DoubleSide;
+    }
+    mat.specularIntensity = pattern === 'smooth' ? 2.5 : 1.15;
+    // Avoid rendering the back wall a second time through the transmission buffer.
+    if (this.touch) {
+      mat.side = THREE.FrontSide;
+      mat.dispersion = 0;
+      mat.iridescence = 0;
     }
     mat.needsUpdate = true;
   }
@@ -1819,11 +1809,21 @@ export class MixologyRenderer3D {
     this.applyIceTemperingVisual();
   }
 
-  triggerFanTemper(level: number): void {
-    this.iceTempered = level;
+  private endFan() {
+    this.fanAnimTime = 0;
+    this.fanGroup.visible = false;
+    for (const mist of this.mistParticles) {
+      this.effects.remove(mist.mesh);
+      disposeObject3D(mist.mesh);
+    }
+    this.mistParticles.length = 0;
+  }
+
+  triggerFanTemper(): void {
+    if (this.motionPreference.matches) return;
+    this.endFan();
     this.fanAnimTime = 1.25;
     this.fanGroup.visible = true;
-    this.applyIceTemperingVisual();
 
     const spec = this.activeGlassSpec;
     for (let i = 0; i < 12; i++) {
@@ -2356,6 +2356,8 @@ export class MixologyRenderer3D {
     const prevMix = this.currentMixFactor;
     const prevFoam = this.currentFoamLevel;
     const prevSwirl = this.swirlEnergy;
+    const prevFrost = this.frost.value;
+    this.frost.value = this.iceTempered;
     const prevVisible = this.cocktailGroup.visible;
     const prevShakerVisible = this.shakerGroup.visible;
     const prevFanVisible = this.fanGroup.visible;
@@ -2422,6 +2424,7 @@ export class MixologyRenderer3D {
     this.currentMixFactor = prevMix;
     this.currentFoamLevel = prevFoam;
     this.swirlEnergy = prevSwirl;
+    this.frost.value = prevFrost;
     this.fluidAnim = prevFluidAnim;
     this.liquidUniforms.uFluidProgress.value = prevFluidProgress;
     this.liquidUniforms.uFluidMode.value = prevFluidMode;
@@ -3418,6 +3421,7 @@ export class MixologyRenderer3D {
       }
     }
 
+    this.frost.value = THREE.MathUtils.damp(this.frost.value, this.iceTempered, 4, dt);
     if (this.fanAnimTime > 0) {
       this.fanAnimTime -= dt;
       const spec = this.activeGlassSpec;

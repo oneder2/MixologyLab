@@ -1,3 +1,4 @@
+import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { assess } from './assessment';
 import type {
   AnalysisResult,
@@ -25,7 +26,7 @@ type EncodedAction =
 
 interface EncodedRecipe {
   g?: string;
-  gp?: GlassPattern;
+  gp?: GlassPattern | 'frosted-mist';
   i?: string;
   it?: number;
   m?: string;
@@ -38,7 +39,6 @@ interface EncodedRecipe {
 
 const MODES: MixMode[] = ['build', 'stir', 'shake'];
 const STEPS: CraftStep[] = ['glass', 'ice', 'pour', 'garnish'];
-const PATTERNS: GlassPattern[] = ['smooth', 'vertical-ribs', 'diamond-cut', 'hammered', 'frosted-mist'];
 const CATEGORIES = ['spirits', 'liqueurs', 'mixers', 'bitters', 'dairy', 'oddities'] as const;
 const MODE_NAMES: Record<MixMode, string> = {
   build: '直调分层',
@@ -110,7 +110,7 @@ export class MixologyEngine {
     shakerHasIce: true,
     vesselMode: 'glass',
     glassType: 'rocks',
-    glassPattern: 'smooth',
+    glassPattern: DEFAULT_GLASS_PATTERN,
     mixMode: 'build',
     iceType: 'cubes',
     iceTempered: 0,
@@ -283,7 +283,7 @@ export class MixologyEngine {
   }
 
   setGlassPattern(pattern: GlassPattern): void {
-    if (!PATTERNS.includes(pattern)) return;
+    if (!this.registry.glassPatterns.has(pattern)) return;
     this.state.glassPattern = pattern;
     this.emit('GLASS_PATTERN_CHANGED', { pattern });
   }
@@ -297,6 +297,7 @@ export class MixologyEngine {
 
   temperIce(delta = 0.34): number {
     if (this.state.iceType === 'none') return 0;
+    if (!Number.isFinite(delta) || delta <= 0 || this.state.iceTempered === 1) return this.state.iceTempered;
     this.state.iceTempered = Math.min(1, Number((this.state.iceTempered + delta).toFixed(2)));
     this.emit('ICE_TEMPERED', { level: this.state.iceTempered });
     return this.state.iceTempered;
@@ -444,7 +445,7 @@ export class MixologyEngine {
     this.state.shakerPours = [];
     this.state.vesselMode = 'glass';
     this.state.glassType = preset.glass;
-    this.state.glassPattern = preset.glassPattern ?? 'smooth';
+    this.state.glassPattern = preset.glassPattern ?? DEFAULT_GLASS_PATTERN;
     this.state.iceType = preset.ice;
     this.state.iceTempered = 0;
     this.state.garnishes = new Set(preset.garnish);
@@ -542,9 +543,11 @@ export class MixologyEngine {
       this.state.shakerPours = [];
       this.state.vesselMode = 'glass';
       this.state.glassType = payload.g && this.registry.glassware.has(payload.g) ? payload.g : 'rocks';
-      this.state.glassPattern = payload.gp && PATTERNS.includes(payload.gp) ? payload.gp : 'smooth';
+      // A missing pattern encoded clear glass before ribs became the default.
+      const pattern = payload.gp === 'frosted-mist' ? DEFAULT_GLASS_PATTERN : payload.gp;
+      this.state.glassPattern = pattern && this.registry.glassPatterns.has(pattern) ? pattern : 'smooth';
       this.state.iceType = payload.i && this.registry.iceTypes.has(payload.i) ? payload.i as EngineState['iceType'] : 'cubes';
-      this.state.iceTempered = typeof payload.it === 'number' ? Math.min(1, Math.max(0, payload.it)) : 0;
+      this.state.iceTempered = this.state.iceType !== 'none' && typeof payload.it === 'number' ? Math.min(1, Math.max(0, payload.it)) : 0;
       this.state.garnishes = new Set((payload.a ?? []).filter((id): id is GarnishKind => this.registry.garnishes.has(id)));
       this.state.creatorName = typeof payload.n === 'string' ? payload.n.trim().slice(0, 18) : '';
       this.state.customTitle = typeof payload.t === 'string' ? payload.t.trim().slice(0, 18) : '';

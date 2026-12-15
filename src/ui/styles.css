@@ -818,6 +818,14 @@ hr {
   min-height: 44px;
 }
 
+.pattern-options .visual-card.chip-wide {
+  flex: 1 0 68px;
+  min-width: 0;
+  padding-inline: 5px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
 .visual-card.ing-card {
   min-width: 112px;
   min-height: 56px;

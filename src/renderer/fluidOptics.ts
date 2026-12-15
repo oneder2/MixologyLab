@@ -62,3 +62,13 @@ export function opticalProfile(bins: readonly FluidBin[], bottom: number, surfac
   }
   return result;
 }
+
+// Scale travel down at steep boundaries. A narrow layer must not move farther
+// than its own thickness. No disturbance is baked into the concentration data.
+export function interfaceMotion(bins: readonly FluidBin[], i: number) {
+  const a = bins[Math.max(0, i-4)], b = bins[Math.min(bins.length-1, i+4)];
+  if (a.oil > 0 || b.oil > 0) return { travel: 0, cloud: 0 };
+  const contrast = Math.max(Math.abs(a.r-b.r), Math.abs(a.g-b.g), Math.abs(a.b-b.b), Math.abs(a.a-b.a));
+  const travel = Math.min(1, contrast*6, .38/Math.max(.01,contrast));
+  return { travel, cloud: travel*Math.min(1, 3*Math.abs(a.haze-b.haze)) };
+}

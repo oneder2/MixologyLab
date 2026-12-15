@@ -1,3 +1,4 @@
+import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { openSaveSheet, saveSheet } from './savePoster';
 import { flavorChart, recipeMenu } from './tasting';
 import { MixologyEngine } from '../engine/MixologyEngine';
@@ -28,7 +29,7 @@ type AppView = 'start' | 'studio' | 'reveal' | 'delivery';
 
 const CRAFT_STEPS: readonly { id: CraftStep; short: string; title: string; tip: string }[] = [
   { id: 'glass', short: '选杯', title: '01 选杯与杯壁纹样', tip: '挑选杯型与雕花纹路' },
-  { id: 'ice', short: '选冰', title: '02 落冰与折扇醒冰', tip: '冰块自上方落杯，可扇风润冰' },
+  { id: 'ice', short: '选冰', title: '02 落冰与折扇醒冰', tip: '加冰后轻扇，杯壁会逐渐凝霜' },
   { id: 'pour', short: '调酒', title: '03 量杯注酒与摇和', tip: '支持直调入杯或雪克壶摇和' },
   { id: 'garnish', short: '装饰', title: '04 杯口点缀与拍摄', tip: '点缀杯沿，自由取景拍出画报' }
 ];
@@ -572,8 +573,7 @@ export class MixologyUI {
       } else if (button.id === 'fan-temper-btn') {
         const level = this.engine.temperIce(0.34);
         this.sound.playFanWhoosh();
-        this.renderer?.triggerFanTemper(level);
-        if (level >= 1) this.toast('折扇醒冰完成，冰面已润泽锁冷');
+        if (level >= 1) this.toast('醒冰完成，杯壁凝起薄霜');
       } else if (button.dataset.vesselMode) {
         const mode = button.dataset.vesselMode as 'glass' | 'shaker';
         this.engine.setVesselMode(mode);
@@ -666,7 +666,7 @@ export class MixologyUI {
     this.engine.reset(false);
     syncRecipeToUrl(this.engine);
     this.engine.setGlassType('rocks');
-    this.engine.setGlassPattern('smooth');
+    this.engine.setGlassPattern(DEFAULT_GLASS_PATTERN);
     this.engine.setIceType('none');
     this.renderer?.setDrinkVisible(true, true);
     this.sound.playGlassSlide();
@@ -1216,7 +1216,7 @@ export class MixologyUI {
       this.renderer?.triggerPourEffect(ing.color, ml, target, ing.sparkle);
       this.sound.playPour(ing.sparkle, ml);
     }
-    if (event === 'ICE_CHANGED') this.renderer?.rebuildIce(snapshot.iceType, Boolean(payload?.animateDrop));
+    if (event === 'ICE_TEMPERED') this.renderer?.triggerFanTemper();
     if (event === 'VESSEL_MODE_CHANGED') {
       this.shakeProgress = 0;
       this.renderer?.setVesselMode(snapshot.vesselMode);
@@ -1356,11 +1356,11 @@ export class MixologyUI {
             </button>
           `).join('')}
         </div>
-        <div class="h-strip" aria-label="杯壁纹样选择">
+        <div class="h-strip pattern-options" aria-label="杯壁纹样选择">
           ${this.registry.getAllGlassPatterns().map((pat) => `
             <button
               class="visual-card chip-wide ${pat.id === snapshot.glassPattern ? 'active' : ''}"
-              data-pattern="${pat.id}"
+              data-pattern="${pat.id}" aria-pressed="${pat.id === snapshot.glassPattern}"
               type="button"
               style="background-image:${getPatternAsset(pat.id)}"
             >
@@ -1394,11 +1394,11 @@ export class MixologyUI {
         ${snapshot.iceType !== 'none' ? `
           <div class="action-strip">
             <div class="action-strip-info">
-              <strong class="title-5">折扇醒冰 <span class="mono">${temperPct}%</span></strong>
+              <strong class="title-5">杯壁凝霜 <span class="mono">${temperPct}%</span></strong>
               <div class="temper-bar"><i style="transform:scaleX(${snapshot.iceTempered})"></i></div>
             </div>
-            <button id="fan-temper-btn" class="mini-pill-btn caption-3 ${temperPct >= 100 ? 'active' : ''}" type="button">
-              ${ICONS.fan}<span>${temperPct >= 100 ? '已润冰' : '扇风化冰'}</span>
+            <button id="fan-temper-btn" ${temperPct >= 100 ? 'disabled' : ''} class="mini-pill-btn caption-3 ${temperPct >= 100 ? 'active' : ''}" type="button">
+              ${ICONS.fan}<span>${temperPct >= 100 ? '已凝霜' : '扇风化冰'}</span>
             </button>
           </div>
         ` : ''}

@@ -1,7 +1,8 @@
 export type IngredientCategory = 'spirits' | 'liqueurs' | 'mixers' | 'bitters' | 'dairy' | 'oddities';
 export type MixMode = 'build' | 'stir' | 'shake';
 export type IceType = 'none' | 'cubes' | 'block' | 'sphere' | 'crushed';
-export type GlassPattern = 'smooth' | 'vertical-ribs' | 'diamond-cut' | 'hammered' | 'frosted-mist';
+export type GlassPattern = 'smooth' | 'vertical-ribs' | 'diamond-cut' | 'hammered';
+export const DEFAULT_GLASS_PATTERN: GlassPattern = 'vertical-ribs';
 export type CraftStep = 'glass' | 'ice' | 'pour' | 'garnish';
 export type VesselMode = 'glass' | 'shaker';
 export type PosterTheme = 'obsidian' | 'receipt' | 'ticket';
