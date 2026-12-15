@@ -5,7 +5,7 @@ import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
 import { opticalProfile, interfaceMotion } from './fluidOptics';
-import { liquidHeight } from './liquidHeight';
+import { liquidHeight, displacedVolume, submergedFraction } from './liquidHeight';
 import { RenderBudget } from './RenderBudget';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -53,6 +53,7 @@ interface IceBody {
   delay: number;
   elapsed: number;
   landed: boolean;
+  entered: boolean;
 }
 
 interface GarnishAnimNode {
@@ -168,6 +169,7 @@ function updateReusablePourGeometry(
 function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
       obj.geometry?.dispose();
       if (Array.isArray(obj.material)) {
         obj.material.forEach((mat) => mat.dispose());
@@ -378,6 +380,11 @@ export class MixologyRenderer3D {
   private readonly controls: OrbitControls;
 
   private readonly envGroup = new THREE.Group();
+  private barFrame?: THREE.WebGLRenderTarget;
+  private readonly barView = new THREE.Matrix4();
+  private readonly barProjection = new THREE.Matrix4();
+  private barStillFrames = 0;
+  private barReady = false;
   private readonly fallbackCounterGroup = new THREE.Group();
   private readonly fallbackBackbarGroup = new THREE.Group();
   private readonly stageRig = new THREE.Group();
@@ -504,6 +511,9 @@ export class MixologyRenderer3D {
   private activeGarnishes: ReadonlySet<GarnishKind> = new Set();
 
   private iceBodies: IceBody[] = [];
+  private immersion = 0;
+  private chips?: THREE.InstancedMesh;
+  private iceWave?: { x: number; z: number; age: number; strength: number };
   private mistParticles: MistParticle[] = [];
   private activePours: ActivePour[] = [];
   private ripples: Ripple[] = [];
@@ -671,6 +681,7 @@ export class MixologyRenderer3D {
       tex.normalMap?.dispose();
     });
     disposeObject3D(this.scene);
+    this.barFrame?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mount) {
       this.mount.removeChild(this.renderer.domElement);
@@ -750,8 +761,7 @@ export class MixologyRenderer3D {
     this.rebuildIce(snapshot.iceType,false);
     const cb = this.onIceLandCallback;
     this.onIceLandCallback = undefined;
-    const fill = this.getEffectiveFillRatio();
-    for(let i=0;i<100;i++) this.stepIcePhysics(1/60,fill);
+    for(let i=0;i<150;i++) this.stepIcePhysics(1/60);
     this.onIceLandCallback = cb;
     this.updateDynamicParts(0);
   }
@@ -918,7 +928,10 @@ export class MixologyRenderer3D {
     this.rebuildGarnishes(snapshot.garnishes);
     this.updateShakerLiquid(snapshot);
 
-    if (!snapshot.totalVol) this.currentFillRatio = 0;
+    if (!snapshot.totalVol) {
+      this.immersion = this.currentFillRatio = 0;
+      this.iceWave = undefined;
+    }
     const previousFill = this.targetFillRatio;
     this.targetFillRatio = snapshot.fillRatio;
     this.hasSparkle = snapshot.hasSparkle;
@@ -1119,7 +1132,10 @@ export class MixologyRenderer3D {
     }
 
     if (this.liquidBacklight) {
-      this.liquidBacklight.color.copy(blended).lerp(this.scratchWarmGold, 0.52);
+      const tint = this.liquidBacklight.color;
+      const previous = tint.getHex(THREE.LinearSRGBColorSpace);
+      tint.copy(blended).lerp(this.scratchWarmGold, 0.52);
+      if (previous !== tint.getHex(THREE.LinearSRGBColorSpace)) this.barStillFrames = 0;
     }
   }
 
@@ -1661,6 +1677,9 @@ export class MixologyRenderer3D {
     this.iceGroup = new THREE.Group();
     this.cocktailGroup.add(this.iceGroup);
     this.iceBodies = [];
+    this.iceWave = undefined;
+    this.immersion = 0;
+    this.chips = undefined;
 
     if (type === 'none') return;
 
@@ -1679,11 +1698,18 @@ export class MixologyRenderer3D {
         varying vec3 vLocalPos;
         varying float vWorldY;
         void main() {
+          vec4 point = vec4(position,1.);
+          vec3 n = normal;
           vLocalPos = position;
-          vWorldY = (modelMatrix*vec4(position,1.)).y;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            point = instanceMatrix * point;
+            n = mat3(instanceMatrix) * n;
+            vLocalPos *= length(instanceMatrix[0].xyz);
+          #endif
+          vWorldY = (modelMatrix*point).y;
+          vec4 mvPosition = modelViewMatrix * point;
           vViewPosition = -mvPosition.xyz;
-          vNormal = normalize(normalMatrix * normal);
+          vNormal = normalize(normalMatrix * n);
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -1741,7 +1767,7 @@ export class MixologyRenderer3D {
       const startY = animateDrop ? spec.rimY + 1.35 + index * 0.26 : restY;
       mesh.position.set(x, startY, z);
       mesh.rotation.set(rot[0], rot[1], rot[2]);
-      this.iceGroup.add(mesh);
+      if (!this.chips) this.iceGroup.add(mesh);
 
       this.iceBodies.push({
         mesh,
@@ -1759,6 +1785,7 @@ export class MixologyRenderer3D {
         uprightLock,
         delay: animateDrop ? index * 0.08 : 0,
         elapsed: 0,
+        entered: !animateDrop,
         landed: !animateDrop
       });
     };
@@ -1779,10 +1806,16 @@ export class MixologyRenderer3D {
       spawnBody(sphere, 0, restY, 0, radius, radius, [0, 0, 0], 0, false);
     } else if (type === 'crushed') {
       const count = isMartini ? 12 : isHighball ? 20 : 16;
+      this.chips = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),iceMat,count);
+      this.chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.chips.frustumCulled = false;
+      this.chips.renderOrder = 3;
+      this.iceGroup.add(this.chips);
       for (let i = 0; i < count; i++) {
         const hFrac = i / count;
         const size = (isMartini ? 0.10 : 0.14) + ((i * 29) % 5) * 0.009;
-        const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), iceMat);
+        const chip = new THREE.Object3D();
+        chip.userData.size = size;
         const angle = i * 2.39996;
         const innerR = THREE.MathUtils.lerp(spec.bottomRadius, spec.topRadius, Math.min(1, hFrac * 0.65 + (isMartini ? 0.35 : 0))) - 0.04;
         const maxR = Math.max(0.05, innerR - size * 1.05);
@@ -2381,7 +2414,7 @@ export class MixologyRenderer3D {
     this.liquidUniforms.uFluidProgress.value = 1;
     this.liquidUniforms.uFluidMode.value = 0;
     this.liquidUniforms.uPropagation.value = 0;
-    this.updateDynamicParts(0.016);
+    this.updateDynamicParts(0);
     // The photo can be requested before a garnish finishes falling.
     const poses = [...this.garnishNodes.values()].map(node => {
       const group = node.group;
@@ -2645,7 +2678,7 @@ export class MixologyRenderer3D {
     this.causticDisc.rotation.x = -Math.PI / 2;
     this.causticDisc.position.y = 0.011;
     this.causticDisc.visible = false;
-    this.envGroup.add(this.causticDisc);
+    this.scene.add(this.causticDisc);
 
     [-3.1, 3.1].forEach((px) => {
       const pendant = new THREE.Group();
@@ -2751,6 +2784,7 @@ export class MixologyRenderer3D {
         .catch(() => {});
 
       await Promise.all([counterPromise, backbarPromise]);
+      this.barReady = this.touch && this.renderer.extensions.has('EXT_color_buffer_float');
       this.onEnvLoadedCallback?.();
     } catch {
       this.onEnvLoadedCallback?.();
@@ -2921,7 +2955,7 @@ export class MixologyRenderer3D {
     this.iceUniforms.uTemper.value = t;
     this.iceBodies.forEach((body) => {
       const shrink = 1 - t * 0.06;
-      body.mesh.scale.setScalar(shrink);
+      body.mesh.scale.setScalar(shrink * (body.mesh.userData.size ?? 1));
     });
   }
 
@@ -2941,21 +2975,11 @@ export class MixologyRenderer3D {
   }
 
   private getEffectiveFillRatio(): number {
-    const settledRatio = this.iceBodies.length
-      ? this.iceBodies.filter((b) => b.landed).length / this.iceBodies.length
-      : 0;
-    return this.fillHeight(this.currentFillRatio, settledRatio);
+    return this.fillHeight(this.currentFillRatio, this.immersion);
   }
 
-  private fillHeight(fill: number, settledRatio: number): number {
-    if (fill <= .0001) return 0;
-    // Archimedes liquid displacement when ice sits inside liquid
-    const iceBoost = this.activeIceType === 'none'
-      ? 0
-      : this.activeIceType === 'block' || this.activeIceType === 'sphere'
-        ? 0.12
-        : 0.07;
-    const volume = Math.min(0.96, fill + iceBoost * settledRatio * Math.min(1, fill * 2.5));
+  private fillHeight(fill: number, immersion: number): number {
+    const volume = displacedVolume(fill,this.activeIceType,immersion,1-this.iceTempered*.06);
     return liquidHeight(volume, this.activeGlassSpec.bottomRadius, this.activeGlassSpec.topRadius);
   }
 
@@ -2994,7 +3018,9 @@ export class MixologyRenderer3D {
 
     // 2) Ceiling cap so buoyant ice stays cleanly inside the rim
     const maxIceY = spec.rimY - body.halfHeight - 0.04;
-    if (body.pos.y > maxIceY && body.landed) {
+    // Only constrain an upward rebound. A tall spear may already touch
+    // the water while most of it is still above the rim.
+    if (body.pos.y > maxIceY && body.landed && body.vel.y > 0) {
       body.pos.y = maxIceY;
       if (body.vel.y > 0) body.vel.y *= -0.12;
     }
@@ -3017,11 +3043,11 @@ export class MixologyRenderer3D {
     }
   }
 
-  private stepIcePhysics(dt: number, effectiveFill: number): void {
-    if (!this.iceBodies.length) return;
+  private stepIcePhysics(dt: number): void {
+    if (!this.iceBodies.length || !dt) return;
     const spec = this.activeGlassSpec;
-    const hasLiquid = effectiveFill > 0.03;
-    const surfaceY = spec.liquidBottomY + spec.liquidMaxHeight * effectiveFill;
+    const hasLiquid = this.currentFillRatio > .0001;
+    const scale = 1-this.iceTempered*.06;
     const upper = this.targetFluidBins.at(-1);
     const liquidDensity = upper?.density ?? 1;
     const subSteps = Math.max(1,Math.ceil(dt*90));
@@ -3031,6 +3057,8 @@ export class MixologyRenderer3D {
     const swirlOmega = (isStirring ? 3.8 : 0) + this.glassSpinVel * 0.45;
 
     for (let step = 0; step < subSteps; step++) {
+      const surfaceY = spec.liquidBottomY + spec.liquidMaxHeight*this.getEffectiveFillRatio();
+      let displaced = 0;
       for (const body of this.iceBodies) {
         body.elapsed += sdt;
         if (body.elapsed < body.delay) continue;
@@ -3040,12 +3068,19 @@ export class MixologyRenderer3D {
 
         // Archimedes Buoyancy & Hydrodynamic Drag when submerged
         if (hasLiquid) {
-          const bottom = body.pos.y - body.halfHeight;
-          const submerged = THREE.MathUtils.clamp((surfaceY - bottom) / (2 * body.halfHeight), 0, 1);
+          const half = body.halfHeight*scale;
+          const submerged = submergedFraction(surfaceY-body.pos.y+half,2*half,this.activeIceType);
+          displaced += submerged;
           if (submerged > 0) {
-            if (!body.landed && body.vel.y < -1.5) {
-              body.landed = true;
-              this.emitIceSound(true);
+            if (!body.entered) {
+              body.entered = body.landed = true;
+              if (body.vel.y < -1.5 && !this.motionPreference.matches) {
+                this.emitIceSound(true);
+                const strength = Math.min(1.3, -body.vel.y * Math.sqrt(body.radius) * .23);
+                if (!this.iceWave || this.iceWave.age > .1) {
+                  this.iceWave = { x:body.pos.x, z:body.pos.z, strength, age:0 };
+                }
+              }
             }
             const buoyAccel = (13.5 * liquidDensity / body.density) * submerged;
             body.vel.y += buoyAccel * sdt;
@@ -3084,6 +3119,10 @@ export class MixologyRenderer3D {
         }
       }
 
+      // Follow the displaced volume at the physics rate, independent of display FPS.
+      const target = displaced / this.iceBodies.length;
+      this.immersion = this.motionPreference.matches ? target : THREE.MathUtils.damp(this.immersion,target,22,sdt);
+
       // Pairwise ice-to-ice separation runs BEFORE wall containment so colliding cubes NEVER get pushed through the glass!
       for (let i = 0; i < this.iceBodies.length; i++) {
         for (let j = i + 1; j < this.iceBodies.length; j++) {
@@ -3093,9 +3132,10 @@ export class MixologyRenderer3D {
           const dx = b.pos.x - a.pos.x;
           const dy = b.pos.y - a.pos.y;
           const dz = b.pos.z - a.pos.z;
-          const dist = Math.hypot(dx, dy, dz);
+          const d2 = dx*dx + dy*dy + dz*dz;
           const minDist = (a.radius + b.radius) * 0.82;
-          if (dist < minDist && dist > 0.0001) {
+          if (d2 < minDist*minDist && d2 > 1e-8) {
+            const dist = Math.sqrt(d2);
             const overlap = (minDist - dist) * 0.46;
             const nx = dx / dist;
             const ny = dy / dist;
@@ -3118,10 +3158,16 @@ export class MixologyRenderer3D {
     }
 
     // Apply simulated transforms directly to meshes
-    for (const body of this.iceBodies) {
+    for (let i=0; i<this.iceBodies.length; i++) {
+      const body = this.iceBodies[i];
       body.mesh.position.copy(body.pos);
       body.mesh.rotation.set(body.rot.x, body.rot.y, body.rot.z);
+      if (this.chips) {
+        body.mesh.updateMatrix();
+        this.chips.setMatrixAt(i,body.mesh.matrix);
+      }
     }
+    if (this.chips) this.chips.instanceMatrix.needsUpdate = true;
   }
 
   private applyPourImpulseToIce(ml: number, sparkle: boolean): void {
@@ -3152,6 +3198,11 @@ export class MixologyRenderer3D {
   }
 
   private updateDynamicParts(dt = 0.016): void {
+    if (this.iceWave) {
+      this.iceWave.age += dt;
+      if (this.iceWave.age > .85) this.iceWave = undefined;
+    }
+    this.stepIcePhysics(dt);
     this.stepFluidPropagation(dt);
     const spec = this.activeGlassSpec;
     const effectiveFill = this.getEffectiveFillRatio();
@@ -3183,7 +3234,8 @@ export class MixologyRenderer3D {
   private surfaceWasMoving = false;
   private updateSurfaceWaves(r: number, curH: number) {
     if (!this.liquidSurfaceMesh) return;
-    const moving = this.swirlEnergy > .001 || this.ripples.length > 0;
+    const impact = this.iceWave;
+    const moving = this.swirlEnergy > .001 || this.ripples.length > 0 || !!impact;
     if (!moving && !this.surfaceWasMoving) return;
     this.surfaceWasMoving = moving;
     const vertices = this.liquidSurfaceMesh.geometry.attributes.position;
@@ -3197,6 +3249,11 @@ export class MixologyRenderer3D {
         const distance = Math.hypot(x*r-pulse.mesh.position.x,z*r-pulse.mesh.position.z);
         const front = distance-pulse.age*1.6;
         wave = .048*pulse.mesh.userData.strength*Math.cos(front*24)*Math.exp(-front*front*14-pulse.age*3);
+      }
+      if (impact) {
+        const dx = x*r-impact.x, dz = z*r-impact.z;
+        const front = Math.sqrt(dx*dx+dz*dz) - impact.age*2.35;
+        wave += .085*impact.strength*Math.sin(front*16)*Math.exp(-front*front*9-impact.age*3.8);
       }
       vertices.setY(i, depth*(wave + .09*this.swirlEnergy*(radial-.5) + .018*radial**5));
     }
@@ -3219,7 +3276,6 @@ export class MixologyRenderer3D {
       }
     }
 
-    this.stepIcePhysics(dt, effectiveFill);
 
     // Animate garnish add / remove smoothly
     const toDelete: GarnishKind[] = [];
@@ -3307,6 +3363,53 @@ export class MixologyRenderer3D {
     const ratio = this.budget.resize(width, height, window.devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
+  }
+
+  // Cache only the stationary room on touch devices. Store linear HDR so the
+  // glass transmission pass and the final display both sample the same light.
+  private drawLiveFrame() {
+    const { renderer, camera, scene } = this;
+    if (!this.barReady || this.revealMode || camera.position.y < .15) {
+      this.barStillFrames = 0;
+      renderer.render(scene,camera);
+      return;
+    }
+    camera.updateMatrixWorld();
+    const {width,height} = renderer.domElement;
+    if (!this.barView.equals(camera.matrixWorld) || !this.barProjection.equals(camera.projectionMatrix)
+        || (this.barFrame && (this.barFrame.width !== width || this.barFrame.height !== height))) {
+      this.barView.copy(camera.matrixWorld);
+      this.barProjection.copy(camera.projectionMatrix);
+      this.barFrame?.setSize(width,height);
+      this.barStillFrames = 0;
+    }
+    if (++this.barStillFrames < 4) {
+      renderer.render(scene,camera);
+      return;
+    }
+    if (this.barStillFrames === 4) {
+      this.barFrame ??= new THREE.WebGLRenderTarget(width,height,{type:THREE.HalfFloatType});
+      const visible = this.causticDisc?.visible;
+      this.stageRig.visible = false;
+      if (this.causticDisc) this.causticDisc.visible = false;
+      try {
+        renderer.setRenderTarget(this.barFrame);
+        renderer.render(scene,camera);
+      } finally {
+        renderer.setRenderTarget(null);
+        this.stageRig.visible = true;
+        if (this.causticDisc) this.causticDisc.visible = !!visible;
+      }
+    }
+    const background = scene.background;
+    this.envGroup.visible = false;
+    scene.background = this.barFrame!.texture;
+    try {
+      renderer.render(scene,camera);
+    } finally {
+      scene.background = background;
+      this.envGroup.visible = true;
+    }
   }
 
   private animate(time: number): void {
@@ -3626,7 +3729,7 @@ export class MixologyRenderer3D {
       this.controls.minDistance = 3.2;
       this.controls.maxDistance = Math.max(9.5,this.controls.getDistance());
     }
-    this.renderer.render(this.scene, this.camera);
+    this.drawLiveFrame();
     this.rafId = requestAnimationFrame((next) => this.animate(next));
   }
 }
