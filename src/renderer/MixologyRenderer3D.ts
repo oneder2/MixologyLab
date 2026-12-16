@@ -525,7 +525,8 @@ export class MixologyRenderer3D {
   private shakeIntensity = 1;
   private revealMode = false;
   private onEnvLoadedCallback?: () => void;
-  onPourContact?: (sparkle: boolean, ml: number, duration: number) => void;
+  onPourContact?: (sparkle: boolean, ml: number) => void;
+  onPourEnd?: () => void;
   private onIceLandCallback?: (iceType: string, hasLiquid: boolean) => void;
   private lastIceSoundTime = 0;
 
@@ -670,6 +671,7 @@ export class MixologyRenderer3D {
 
   dispose(): void {
     this.disposed = true;
+    this.onPourEnd?.();
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound, true);
@@ -770,6 +772,7 @@ export class MixologyRenderer3D {
     const entering = visible && !this.drinkVisible;
     this.drinkVisible = visible;
     if (!visible) {
+      this.onPourEnd?.();
       this.cocktailGroup.visible = false;
       this.shakerGroup.visible = false;
       this.glassCurrentX = 6.2;
@@ -902,6 +905,7 @@ export class MixologyRenderer3D {
   }
 
   private endStreams() {
+    this.onPourEnd?.();
     for (const effect of [...this.activePours, ...this.ripples]) {
       this.effects.remove(effect.mesh);
       disposeObject3D(effect.mesh);
@@ -3391,7 +3395,10 @@ export class MixologyRenderer3D {
 
   setPosterOpen(open: boolean): void {
     this.posterOpen = open;
-    if (open) this.glassSpinVel = 0;
+    if (open) {
+      this.glassSpinVel = 0;
+      this.onPourEnd?.();
+    }
   }
 
   private resize(): void {
@@ -3605,6 +3612,7 @@ export class MixologyRenderer3D {
     const effectiveFill = this.getEffectiveFillRatio();
     const liveSurfaceY = spec.liquidBottomY + spec.liquidMaxHeight * effectiveFill;
 
+    let contact: ActivePour | undefined;
     this.activePours = this.activePours.filter((pour) => {
       pour.age += dt;
       const p = pour.age / pour.duration;
@@ -3645,7 +3653,6 @@ export class MixologyRenderer3D {
 
       if (headT >= end*.99 && !pour.impulsedIce) {
         pour.impulsedIce = true;
-        this.onPourContact?.(pour.sparkle, pour.ml, pour.duration * (1-p));
         if (pour.target === 'glass') this.applyPourImpulseToIce(pour.ml, pour.sparkle);
       }
       if (headT >= end*.99 && !pour.rippled && pour.target === 'glass') {
@@ -3665,12 +3672,16 @@ export class MixologyRenderer3D {
         const radius = Math.min(.052, .009 + .005*Math.sqrt(pour.ml)) * (pour.sparkle ? 0.82 : 1.0);
         updateReusablePourGeometry(pour.mesh.geometry, fullCurve, tailT, headT, radius, pour.age);
         pour.mesh.visible = true;
+        if (pour.impulsedIce) contact = pour;
       } else {
         pour.mesh.visible = false;
       }
 
       return true;
     });
+
+    if (contact && this.drinkVisible) this.onPourContact?.(contact.sparkle, contact.ml);
+    else this.onPourEnd?.();
 
     // Progressive optical mixing, swirl decay, smooth fill & foam rise
     let pendingMl = this.shakerPourBackAnim && !this.shakerPourBackAnim.pouredStream ? this.shakerPourBackAnim.ml : 0;

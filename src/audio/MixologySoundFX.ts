@@ -5,7 +5,7 @@ export class MixologySoundFX {
   private context?: AudioContext;
   private pourSample?: AudioBuffer;
   private pourLoad?: Promise<void>;
-  private playingPour?: { source: AudioBufferSourceNode; gain: GainNode };
+  private playingPour?: { sources: AudioBufferSourceNode[]; gain: GainNode };
   private noiseBuffer?: AudioBuffer;
   private musicMaster?: GainNode;
   private sfxEnabled = true;
@@ -41,7 +41,7 @@ export class MixologySoundFX {
       void ctx.resume().catch(() => {});
     }
     if (this.sfxEnabled && !this.pourSample) {
-      this.pourLoad ??= fetch('./pour.mp3')
+      this.pourLoad ??= fetch('./pour.mp3?v=2')
         .then(r => r.arrayBuffer()).then(bytes => ctx.decodeAudioData(bytes))
         .then(sample => { this.pourSample = sample; })
         .catch(() => { this.pourLoad = undefined; });
@@ -118,42 +118,50 @@ export class MixologySoundFX {
 
   stopPour(): void {
     if (!this.playingPour || !this.context) return;
-    const { gain, source } = this.playingPour;
+    const { gain, sources } = this.playingPour;
     const now = this.context.currentTime;
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setTargetAtTime(0, now, .005);
-    source.stop(now + .03);
+    gain.gain.setTargetAtTime(0, now, .004);
+    for (const source of sources) source.stop(now + .024);
     this.playingPour = undefined;
   }
 
-  playPour(sparkle: boolean, ml: number, remaining: number): void {
-    if (!this.sfxEnabled) return;
+  // A single voice follows the visible jet. On slower GPUs, the animation
+  // clock can advance more slowly than the audio clock.
+  playPour(sparkle: boolean, ml: number): void {
+    if (!this.sfxEnabled || this.playingPour || document.hidden) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    this.stopPour();
-    const duration = ml <= 2 ? .14 : Math.max(.2, remaining + .06);
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    const sources: AudioBufferSourceNode[] = [];
+    // The loop measures -25.5 LUFS at unity. Keep the pour about 2 LU
+    // above the music bed, with a lighter touch for a dash of bitters.
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.setTargetAtTime(ml <= 2 ? .19 : .37, now, .006);
+    gain.connect(ctx.destination);
     if (this.pourSample) {
       const source = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      const now = ctx.currentTime;
       source.buffer = this.pourSample;
-      source.playbackRate.value = (ml <= 2 ? 1.3 : sparkle ? 1.09 : .98) + Math.random()*.06;
-      const level = ml <= 2 ? .16 : .37;
-      gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(level, now+.018);
-      gain.gain.setValueAtTime(level, now+duration*.72);
-      gain.gain.linearRampToValueAtTime(0, now+duration);
-      source.connect(gain).connect(ctx.destination);
-      this.playingPour = { source, gain };
-      source.onended = () => {
-        if (this.playingPour?.source === source) this.playingPour = undefined;
-      };
-      source.start(now, .07 + Math.random()*.16);
-      source.stop(now+duration);
-    } else {
-      this.filteredNoise(duration, 1250, .85, .048, 0, 630);
+      source.loop = true;
+      source.playbackRate.value = (ml <= 2 ? 1.25 : sparkle ? 1.04 : .98) + Math.random()*.04;
+      source.connect(gain);
+      source.start(now, .06 + Math.random()*.09);
+      sources.push(source);
     }
-    if (sparkle) this.filteredNoise(duration, 5200, 1.2, .026, .04);
+    if (sparkle || !this.pourSample) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.ensureNoiseBuffer(ctx);
+      noise.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = this.pourSample ? 5200 : 1250;
+      const level = ctx.createGain();
+      level.gain.value = this.pourSample ? .023 : .21;
+      noise.connect(filter).connect(level).connect(gain);
+      noise.start(now);
+      sources.push(noise);
+    }
+    this.playingPour = { sources, gain };
   }
 
   playStir(): void {

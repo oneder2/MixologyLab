@@ -127,7 +127,8 @@ export class MixologyUI {
   attachRenderer(renderer: MixologyRenderer3D): void {
     this.renderer = renderer;
     renderer.onGarnishMove = (kind, code) => this.engine.moveGarnish(kind, code, renderer.getServingView());
-    renderer.onPourContact = (sparkle, ml, duration) => this.sound.playPour(sparkle, ml, duration);
+    renderer.onPourContact = (sparkle, ml) => this.sound.playPour(sparkle, ml);
+    renderer.onPourEnd = () => this.sound.stopPour();
     this.renderer.onIceLand((iceType, hasLiquid) => {
       this.sound.playIceImpact(iceType, hasLiquid);
     });
@@ -474,6 +475,7 @@ export class MixologyUI {
     window.addEventListener('blur',endHold);
     document.addEventListener('visibilitychange',()=>{
       if (document.hidden) {
+        this.sound.stopPour();
         this.stopHoldShake();
         this.stopGyroscope();
       }
