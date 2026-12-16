@@ -1,3 +1,4 @@
+import { renderBluesLoop } from './blues';
 import type { IceType } from '../registry/types';
 
 export class MixologySoundFX {
@@ -8,8 +9,8 @@ export class MixologySoundFX {
   private musicEnabled = true;
   private musicRunning = false;
   private readonly musicLevel = .38;
-  private musicTimer?: number;
-  private beatStep = 0;
+  private musicSource?: AudioBufferSourceNode;
+  private preparing?: Promise<void>;
 
   get isEnabled(): boolean { return this.sfxEnabled; }
   get isMusicEnabled(): boolean { return this.musicEnabled; }
@@ -178,7 +179,7 @@ export class MixologySoundFX {
     if (!this.context) {
       this.context = new AudioContextClass();
       this.musicMaster = this.context.createGain();
-      this.musicMaster.gain.value = .0001;
+      this.musicMaster.gain.value = 0;
       const compressor = this.context.createDynamicsCompressor();
       compressor.threshold.value = -15;
       compressor.ratio.value = 3;
@@ -235,156 +236,39 @@ export class MixologySoundFX {
   private startBluesLoop(): void {
     const ctx = this.ensureContext();
     if (!ctx || this.musicRunning) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
     this.musicRunning = true;
-    if (this.musicMaster) {
-      const now = ctx.currentTime;
-      this.musicMaster.gain.cancelScheduledValues(now);
-      this.musicMaster.gain.setTargetAtTime(this.musicLevel, now, 0.25);
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    if (this.musicSource) {
+      this.updateMusicLevel();
+      return;
     }
-
-    const chords: readonly number[][] = [
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [174.61, 207.65, 261.63, 311.13, 392.0],
-      [174.61, 207.65, 261.63, 311.13, 392.0],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [196.0, 246.94, 293.66, 349.23, 466.16],
-      [174.61, 207.65, 261.63, 311.13, 392.0],
-      [130.81, 155.56, 196.0, 233.08, 293.66],
-      [196.0, 246.94, 293.66, 349.23]
-    ];
-
-    const walkingBass: readonly number[] = [
-      65.41, 77.78, 87.31, 98.0,
-      65.41, 77.78, 92.5, 98.0,
-      65.41, 98.0, 116.54, 98.0,
-      65.41, 77.78, 82.41, 87.31,
-      87.31, 103.83, 116.54, 130.81,
-      87.31, 103.83, 98.0, 87.31,
-      65.41, 77.78, 98.0, 116.54,
-      65.41, 77.78, 87.31, 92.5,
-      98.0, 116.54, 123.47, 98.0,
-      87.31, 103.83, 98.0, 87.31,
-      65.41, 77.78, 98.0, 116.54,
-      98.0, 87.31, 77.78, 73.42
-    ];
-
-    const bluesScale = [261.63, 311.13, 349.23, 369.99, 392.0, 466.16, 523.25];
-
-    const scheduleBeat = (now:number) => {
-
-      const step = this.beatStep % 48;
-      const bar = Math.floor(step / 4);
-      const beatInBar = step % 4;
-      this.playMusicNote(walkingBass[step], .76, 'triangle', .21, 490, now);
-      // The octave keeps the walking bass audible on small speakers.
-      this.playMusicNote(walkingBass[step]*2, .44, 'sine', .088, 750, now);
-      this.playBrushHit(now+.54, beatInBar%2 ? .008 : .014);
-      const phrase = [4,6,5,4,2,1,0,2,4,5,3,2];
-      if (beatInBar===3) {
-        const lead = bluesScale[phrase[bar]];
-        this.playMusicNote(lead,.58,'triangle',.071,1380,now+.54);
-        this.playMusicNote(lead*2,.21,'sine',.024,1850,now+.54);
-      }
-
-      if (beatInBar === 0) {
-        chords[bar].forEach((freq, i) => {
-          this.playMusicNote(freq, 1.5, 'sine', 0.072, 920, now + i * 0.025);
-        });
-      } else if (beatInBar === 2) {
-        chords[bar].slice(0, 4).forEach((freq, i) => {
-          this.playMusicNote(freq, 0.9, 'sine', 0.045, 780, now + 0.16 + i * 0.02);
-        });
-      }
-
-      if (beatInBar === 1 || beatInBar === 3) {
-        this.playBrushHit(now);
-      }
-
-      if (beatInBar === 1 && bar % 2 === 0) {
-        const note = bluesScale[(bar * 3 + step) % bluesScale.length];
-        this.playMusicNote(note, 0.95, 'sine', 0.055, 1150, now + 0.28);
-      } else if (beatInBar === 3 && bar % 3 === 1) {
-        const note = bluesScale[(bar * 2 + 2) % bluesScale.length];
-        this.playMusicNote(note, 0.65, 'sine', 0.048, 1080, now + 0.12);
-      }
-
-      this.beatStep++;
-    };
-
-    let next = ctx.currentTime+.04;
-    const tick = () => {
-      if (ctx.state !== 'running' || !this.musicRunning || document.hidden) return;
-      next = Math.max(next, ctx.currentTime+.015);
-      while (next < ctx.currentTime+.3) {
-        scheduleBeat(next);
-        next += .81;
-      }
-    };
-    tick();
-    this.musicTimer = window.setInterval(tick, 90);
+    if (this.preparing) return;
+    this.preparing = renderBluesLoop(ctx.sampleRate).then(buffer => {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(this.musicMaster!);
+      source.start();
+      this.musicSource = source;
+      document.addEventListener('visibilitychange', this.updateMusicLevel);
+      this.updateMusicLevel();
+    }).catch(error => {
+      this.musicRunning = false;
+      console.warn('Unable to render background music',error);
+    }).finally(() => { this.preparing = undefined; });
   }
+
+  private updateMusicLevel = (): void => {
+    if (!this.context || !this.musicMaster) return;
+    const now = this.context.currentTime;
+    const gain = this.musicMaster.gain;
+    const audible = this.musicRunning && !document.hidden;
+    gain.setTargetAtTime(audible ? this.musicLevel : 0, now, audible ? .085 : .035);
+  };
 
   private stopBluesLoop(): void {
     this.musicRunning = false;
-    if (this.musicTimer) {
-      window.clearInterval(this.musicTimer);
-      this.musicTimer = undefined;
-    }
-    if (this.context && this.musicMaster) {
-      const now = this.context.currentTime;
-      this.musicMaster.gain.cancelScheduledValues(now);
-      this.musicMaster.gain.setTargetAtTime(0.0001, now, 0.12);
-    }
-  }
-
-  private playMusicNote(
-    freq: number,
-    duration: number,
-    type: OscillatorType,
-    volume: number,
-    cutoff: number,
-    startTime: number
-  ): void {
-    if (!this.context || !this.musicMaster) return;
-    const osc = this.context.createOscillator();
-    const filter = this.context.createBiquadFilter();
-    const gain = this.context.createGain();
-
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, startTime);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoff, startTime);
-
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(volume, startTime + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-
-    osc.connect(filter).connect(gain).connect(this.musicMaster);
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.05);
-  }
-
-  private playBrushHit(startTime: number, level=.025): void {
-    if (!this.context || !this.musicMaster) return;
-    const src = this.context.createBufferSource();
-    src.buffer = this.ensureNoiseBuffer(this.context);
-    const filter = this.context.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.setValueAtTime(4200, startTime);
-    const gain = this.context.createGain();
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(level, startTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.16);
-    src.connect(filter).connect(gain).connect(this.musicMaster);
-    src.start(startTime);
-    src.stop(startTime + 0.18);
+    this.updateMusicLevel();
   }
 
   private tone(

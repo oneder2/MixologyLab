@@ -1,5 +1,4 @@
 import type { AnalysisResult, FlavorVector, PosterTheme } from '../registry/types';
-import { drawBrandMarkCanvas } from '../ui/brand';
 
 export interface PosterOutput {
   readonly dataUrl: string;
@@ -238,6 +237,7 @@ export class PosterGenerator {
     shareUrl = '',
     predecodedImage?: HTMLImageElement
   ): Promise<PosterOutput> {
+    const logo = await this.decodeImage('/logo.svg');
     const qr = shareUrl ? await import('./recipeQR').then(m=>m.drawRecipeQR(shareUrl,270)).catch(()=>null) : null;
     return new Promise((resolve) => {
       const width = 900;
@@ -259,11 +259,11 @@ export class PosterGenerator {
 
       const finishRender = (img?: HTMLImageElement) => {
         if (theme === 'obsidian') {
-          this.renderVinylCinemaCover(ctx, width, height, palette, analysis, img);
+          this.renderVinylCinemaCover(ctx, width, height, palette, analysis, logo, img);
         } else if (theme === 'receipt') {
-          this.renderGalleryPolaroidPrint(ctx, width, height, palette, analysis, img);
+          this.renderGalleryPolaroidPrint(ctx, width, height, palette, analysis, logo, img);
         } else {
-          this.renderSpeakeasyTicketStub(ctx, width, height, palette, analysis, img, shareUrl);
+          this.renderSpeakeasyTicketStub(ctx, width, height, palette, analysis, logo, img, shareUrl);
         }
 
         if (qr) {
@@ -323,6 +323,7 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
+    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement
   ): void {
     ctx.fillStyle = palette.bg;
@@ -361,7 +362,7 @@ export class PosterGenerator {
     ctx.stroke();
 
     // 1) Bold, ultra-clean Top Brand Masthead (26px — crisp even at 320px preview!)
-    drawBrandMarkCanvas(ctx, 82, 82, 48, '#faf6ef', palette.accentBright);
+    if (logo) ctx.drawImage(logo, 55, 55, 54, 54);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#faf6ef';
@@ -431,6 +432,7 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
+    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement
   ): void {
     ctx.fillStyle = palette.bg;
@@ -498,7 +500,7 @@ export class PosterGenerator {
     ctx.fillStyle = palette.divider;
     ctx.fillRect(leftX, 1430, w - 104, 1.5);
 
-    drawBrandMarkCanvas(ctx, leftX + 26, 1502, 48, palette.textPrimary, palette.accent);
+    if (logo) ctx.drawImage(logo, leftX, 1476, 52, 52);
 
     ctx.fillStyle = palette.textPrimary;
     ctx.font = '700 26px "Manrope", "PingFang SC", system-ui, sans-serif';
@@ -521,6 +523,7 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
+    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement,
     _shareUrl = ''
   ): void {
@@ -533,7 +536,7 @@ export class PosterGenerator {
     ctx.stroke();
 
     // Bold Masthead (26px!)
-    drawBrandMarkCanvas(ctx, 78, 76, 46, palette.textPrimary, palette.accentBright);
+    if (logo) ctx.drawImage(logo, 52, 50, 52, 52);
     ctx.fillStyle = palette.textPrimary;
     ctx.font = '700 26px "Manrope", "PingFang SC", system-ui, sans-serif';
     ctx.fillText('MIXOLOGY BAR', 116, 85);
