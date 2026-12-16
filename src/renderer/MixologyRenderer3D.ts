@@ -246,7 +246,7 @@ function createGlassPatternTextures(pattern: GlassPattern): {
 } {
   if (pattern === 'smooth') return {};
 
-  const size = 256;
+  const size = 384;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -263,13 +263,11 @@ function createGlassPatternTextures(pattern: GlassPattern): {
         const bodyMask = Math.min(1, Math.sin(Math.min(0.96, Math.max(0.04, v)) * Math.PI) * 1.8);
         h = Math.pow(flute, 0.68) * bodyMask;
       } else if (pattern === 'diamond-cut') {
-        const diagA = Math.abs(((u * 14 + v * 9) % 1) - 0.5) * 2;
-        const diagB = Math.abs(((u * 14 - v * 9 + 14) % 1) - 0.5) * 2;
-        const pyramid = 1.0 - Math.max(diagA, diagB);
-        const crossGroove = Math.min(diagA, diagB) < 0.08 ? -0.35 : 0;
-        const girdle = Math.abs(v - 0.72) < 0.03 ? 0.85 : 1.0;
-        const lipFade = v > 0.86 ? Math.max(0, 1 - (v - 0.86) / 0.1) : 1.0;
-        h = (pyramid * 1.15 + crossGroove) * girdle * lipFade;
+        // A pair of bevels along each diagonal preserves a flat, clear centre.
+        const a = Math.abs((u*16 + v*5) % 1 - .5);
+        const b = Math.abs((u*16 - v*5 + 5) % 1 - .5);
+        const groove = Math.max(0, 1 - Math.min(a,b)/.11);
+        h = -.47*groove;
       } else if (pattern === 'hammered') {
         const cols = 14;
         const rows = 10;
@@ -1210,7 +1208,14 @@ export class MixologyRenderer3D {
     const lastPt = spec.outerPoints[spec.outerPoints.length - 1];
     densePts.push(new THREE.Vector2(lastPt[0], lastPt[1]));
 
-    const glassGeo = new THREE.LatheGeometry(densePts, 96);
+    const glassGeo = new THREE.LatheGeometry(densePts, 128);
+    // Use bowl height for the normal map too. The default lathe UV includes
+    // the stem and doubles back down the inside, misaligning the engravings.
+    const { position, uv } = glassGeo.attributes;
+    for (let i=0; i<position.count; i++) {
+      const h = (position.getY(i)-spec.liquidBottomY)/(spec.rimY-spec.liquidBottomY);
+      uv.setY(i,THREE.MathUtils.clamp(h,0,1));
+    }
     glassGeo.userData.basePositions = (glassGeo.attributes.position.array as Float32Array).slice();
 
     // Ultra-glossy optical lead crystal material (zero milky haze on smooth!)
@@ -1238,7 +1243,7 @@ export class MixologyRenderer3D {
       depthWrite: false
     });
     this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
-    this.updateFinish = addGlassFinish(this.glassMesh, spec, this.frost);
+    this.updateFinish = addGlassFinish(this.glassMesh, spec, this.scene.environment!, this.frost);
     this.glassMesh.renderOrder = 6;
     this.cocktailGroup.add(this.glassMesh);
     // A narrow highlight keeps the lip readable against the bottle shelf.
@@ -1599,9 +1604,11 @@ export class MixologyRenderer3D {
           if (pattern === 'vertical-ribs') {
             deltaR = Math.cos(ang * 24) * 0.026 * env;
           } else if (pattern === 'diamond-cut') {
-            const d1 = Math.abs((((ang / (Math.PI * 2)) * 16 + v * 7) % 1 + 1) % 1 - 0.5) * 2;
-            const d2 = Math.abs((((ang / (Math.PI * 2)) * 16 - v * 7) % 1 + 1) % 1 - 0.5) * 2;
-            deltaR = (0.5 - Math.max(d1, d2)) * 0.042 * env;
+            const h = (by-spec.liquidBottomY)/(spec.rimY-spec.liquidBottomY);
+            const u = ang/(Math.PI*2);
+            const d1 = Math.abs((u*16 + h*5 + 16) % 1 - .5);
+            const d2 = Math.abs((u*16 - h*5 + 16) % 1 - .5);
+            deltaR = -.023 * Math.max(0, 1-Math.min(d1,d2)/.22) * env;
           } else if (pattern === 'hammered') {
             deltaR = (Math.sin(ang * 14 + Math.floor(v * 9) * 1.6) * Math.cos(v * Math.PI * 9)) * 0.022 * env;
           }
@@ -1636,7 +1643,7 @@ export class MixologyRenderer3D {
 
     this.updateFinish?.(pattern,cached.normalMap);
     mat.normalMap = cached.normalMap ?? null;
-    mat.normalScale.setScalar(scaleVal * .48);
+    mat.normalScale.setScalar(scaleVal);
 
     if (pattern === 'smooth') {
       // Completely glossy mirror-clear crystal (zero matte haze!)
@@ -1652,16 +1659,17 @@ export class MixologyRenderer3D {
       mat.side = THREE.FrontSide;
     } else {
       mat.roughness = 0.02;
-      mat.clearcoat = 0;
-      mat.metalness = .01;
-      mat.transmission = .97;
-      mat.opacity = .31;
+      mat.clearcoat = .32;
+      mat.clearcoatRoughness = .045;
+      mat.metalness = .025;
+      mat.transmission = .93;
+      mat.opacity = .36;
       mat.dispersion = pattern === 'diamond-cut' ? 1.1 : 0.85;
       mat.iridescence = pattern === 'diamond-cut' ? 0.42 : 0.32;
-      mat.envMapIntensity = 1.6;
+      mat.envMapIntensity = 2.55;
       mat.side = THREE.DoubleSide;
     }
-    mat.specularIntensity = pattern === 'smooth' ? 2.5 : 1.15;
+    mat.specularIntensity = pattern === 'smooth' ? 2.5 : 1.85;
     // Avoid rendering the back wall a second time through the transmission buffer.
     if (this.touch) {
       mat.side = THREE.FrontSide;
