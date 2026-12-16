@@ -3,6 +3,9 @@ import type { IceType } from '../registry/types';
 
 export class MixologySoundFX {
   private context?: AudioContext;
+  private pourSample?: AudioBuffer;
+  private pourLoad?: Promise<void>;
+  private playingPour?: { source: AudioBufferSourceNode; gain: GainNode };
   private noiseBuffer?: AudioBuffer;
   private musicMaster?: GainNode;
   private sfxEnabled = true;
@@ -17,6 +20,7 @@ export class MixologySoundFX {
 
   toggle(): boolean {
     this.sfxEnabled = !this.sfxEnabled;
+    if (!this.sfxEnabled) this.stopPour();
     return this.sfxEnabled;
   }
 
@@ -35,6 +39,12 @@ export class MixologySoundFX {
     if (!ctx) return;
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
+    }
+    if (this.sfxEnabled && !this.pourSample) {
+      this.pourLoad ??= fetch('./pour.mp3')
+        .then(r => r.arrayBuffer()).then(bytes => ctx.decodeAudioData(bytes))
+        .then(sample => { this.pourSample = sample; })
+        .catch(() => { this.pourLoad = undefined; });
     }
     if (this.musicEnabled && !this.musicRunning) {
       this.startBluesLoop();
@@ -102,22 +112,48 @@ export class MixologySoundFX {
 
   playFanWhoosh(): void {
     if (!this.sfxEnabled) return;
-    this.filteredNoise(0.32, 680, 1.8, 0.045, 0, 260);
-    this.tone(1820, 0.12, 'sine', 0.008, 0.14, 0.95);
+    this.filteredNoise(.31, 1100, .85, .04, .15, 340);
+    this.filteredNoise(.33, 890, .8, .036, .61, 280);
   }
 
-  playPour(sparkle = false, ml = 30): void {
+  stopPour(): void {
+    if (!this.playingPour || !this.context) return;
+    const { gain, source } = this.playingPour;
+    const now = this.context.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(0, now, .005);
+    source.stop(now + .03);
+    this.playingPour = undefined;
+  }
+
+  playPour(sparkle: boolean, ml: number, remaining: number): void {
     if (!this.sfxEnabled) return;
-    const pulses = ml >= 45 ? 4 : ml >= 25 ? 3 : 2;
-    for (let i = 0; i < pulses; i++) {
-      const delay = i * 0.075;
-      this.tone(210 + i * 32, 0.085, 'sine', 0.03, delay, 1.24);
-      this.filteredNoise(0.09, 950 + i * 180, 2.4, 0.018, delay);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.stopPour();
+    const duration = ml <= 2 ? .14 : Math.max(.2, remaining + .06);
+    if (this.pourSample) {
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      source.buffer = this.pourSample;
+      source.playbackRate.value = (ml <= 2 ? 1.3 : sparkle ? 1.09 : .98) + Math.random()*.06;
+      const level = ml <= 2 ? .16 : .37;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(level, now+.018);
+      gain.gain.setValueAtTime(level, now+duration*.72);
+      gain.gain.linearRampToValueAtTime(0, now+duration);
+      source.connect(gain).connect(ctx.destination);
+      this.playingPour = { source, gain };
+      source.onended = () => {
+        if (this.playingPour?.source === source) this.playingPour = undefined;
+      };
+      source.start(now, .07 + Math.random()*.16);
+      source.stop(now+duration);
+    } else {
+      this.filteredNoise(duration, 1250, .85, .048, 0, 630);
     }
-    if (sparkle) {
-      this.filteredNoise(0.36, 4200, 1.2, 0.02, 0.06);
-      this.tone(1320, 0.05, 'sine', 0.01, 0.14);
-    }
+    if (sparkle) this.filteredNoise(duration, 5200, 1.2, .026, .04);
   }
 
   playStir(): void {
@@ -140,15 +176,6 @@ export class MixologySoundFX {
     this.filteredNoise(0.095, 2200, 1.5, 0.045, delay, 1400);
     this.tone(150, 0.07, 'triangle', 0.025, delay, 0.72);
     this.tone(1680, 0.045, 'sine', 0.014, delay + 0.015, 0.9);
-  }
-
-  playStrainPour(): void {
-    if (!this.sfxEnabled) return;
-    for (let i = 0; i < 6; i++) {
-      const delay = i * 0.085;
-      this.tone(240 + i * 26, 0.09, 'sine', 0.026, delay, 1.18);
-      this.filteredNoise(0.11, 1300 + i * 160, 2.0, 0.02, delay);
-    }
   }
 
   playGarnish(): void {

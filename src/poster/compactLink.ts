@@ -6,7 +6,9 @@ export function compactLink(href:string):string {
   const code = new URLSearchParams(url.hash.slice(1)).get('recipe');
   if (!code?.startsWith('MIX-')) return href;
   const raw = Uint8Array.from(atob(code.slice(4)),c=>c.charCodeAt(0));
+  if (raw.length >= 65536) return href;
   const compressed = deflateSync(raw,{level:7});
+  if (compressed.length > 3072) return href;
   url.hash = 'r='+btoa(String.fromCharCode(...compressed)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   return url.toString();
 }

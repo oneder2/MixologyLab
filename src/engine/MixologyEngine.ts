@@ -1,3 +1,4 @@
+import { encodeLayout, decodeLayout, movable, validPlacement } from './garnishLayout';
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { assess } from './assessment';
 import type {
@@ -14,6 +15,7 @@ import type {
   IngredientPourResult,
   MixMode,
   Pour,
+  ServingView,
   UndoResult,
   VesselMode
 } from '../registry/types';
@@ -31,10 +33,18 @@ interface EncodedRecipe {
   it?: number;
   m?: string;
   a?: string[];
+  l?: string;
+  v?: ServingView;
   p?: [string, number][];
   ac?: EncodedAction[];
   n?: string;
   t?: string;
+}
+
+function validView(value: unknown): value is ServingView {
+  return Array.isArray(value) && value.length === 3 && value.every(Number.isInteger)
+    && Math.abs(value[0]) <= 3142 && value[1] >= 690 && value[1] <= 1697
+    && value[2] >= 260 && value[2] <= 1280;
 }
 
 const MODES: MixMode[] = ['build', 'stir', 'shake'];
@@ -115,6 +125,7 @@ export class MixologyEngine {
     iceType: 'cubes',
     iceTempered: 0,
     garnishes: new Set(),
+    garnishLayout: new Map(),
     pourStepMl: 30,
     activeCategory: 'spirits',
     craftStep: 'glass',
@@ -188,6 +199,11 @@ export class MixologyEngine {
   }
 
   undoLastAction(): UndoResult | null {
+    if (this.state.craftStep === 'garnish' && this.layoutHistory.length) {
+      Object.assign(this.state, this.layoutHistory.pop());
+      this.emit('GARNISH_CHANGED');
+      return { kind: 'garnish', label: '装饰调整' };
+    }
     if (this.state.vesselMode === 'shaker' && this.state.shakerPours.length > 0) {
       const pour = this.state.shakerPours.pop()!;
       const ingredient = this.registry.getIngredient(pour.id);
@@ -237,6 +253,7 @@ export class MixologyEngine {
     this.state.shakerPours = [];
     this.state.vesselMode = 'glass';
     this.state.garnishes.clear();
+    this.clearLayout();
     this.state.mixMode = 'build';
     this.state.iceTempered = 0;
     this.state.techniqueDone = false;
@@ -349,11 +366,45 @@ export class MixologyEngine {
     return true;
   }
 
+  // Layout edits use their own bounded history and never alter the liquid timeline.
+  private readonly layoutHistory: Pick<EngineState,'garnishes' | 'garnishLayout'>[] = [];
+
+  private clearLayout() {
+    this.layoutHistory.length = 0;
+    this.state.garnishLayout.clear();
+    this.state.view = undefined;
+  }
+
+  private rememberLayout() {
+    if (this.layoutHistory.length >= 48) this.layoutHistory.shift();
+    this.layoutHistory.push({
+      garnishes: new Set(this.state.garnishes),
+      garnishLayout: new Map(this.state.garnishLayout)
+    });
+  }
+
+  moveGarnish(kind: GarnishKind, placement: number, view?: ServingView): void {
+    if (!this.state.garnishes.has(kind) || !movable(kind) || !validPlacement(placement)
+        || this.state.garnishLayout.get(kind) === placement) return;
+    this.rememberLayout();
+    this.state.garnishLayout.set(kind, placement);
+    if (validView(view)) this.state.view = [...view];
+    this.emit('GARNISH_CHANGED', { garnishId: kind });
+  }
+
+  setServingView(view: ServingView): void {
+    if (!validView(view)) return;
+    this.state.view = [...view];
+    this.emit('UI_UPDATED');
+  }
+
   toggleGarnish(id: string): void {
     if (!this.registry.garnishes.has(id)) return;
+    this.rememberLayout();
     const garnish = id as GarnishKind;
     if (this.state.garnishes.has(garnish)) {
       this.state.garnishes.delete(garnish);
+      this.state.garnishLayout.delete(garnish);
     } else {
       if (garnish === 'rim-salt') this.state.garnishes.delete('rim-sugar');
       if (garnish === 'rim-sugar') this.state.garnishes.delete('rim-salt');
@@ -449,6 +500,7 @@ export class MixologyEngine {
     this.state.iceType = preset.ice;
     this.state.iceTempered = 0;
     this.state.garnishes = new Set(preset.garnish);
+    this.clearLayout();
     this.state.techniqueDone = true;
     this.state.customTitle = preset.id === 'dark-abyss' ? preset.label : '';
     this.state.creatorName = '';
@@ -464,13 +516,16 @@ export class MixologyEngine {
       }
       return ['p', act.id, act.ml];
     });
+    const a = [...this.state.garnishes];
     const payload: EncodedRecipe = {
       g: this.state.glassType,
       ...(this.state.glassPattern !== 'smooth' ? { gp: this.state.glassPattern } : {}),
       i: this.state.iceType,
       ...(this.state.iceTempered > 0 ? { it: this.state.iceTempered } : {}),
       m: this.state.mixMode,
-      a: [...this.state.garnishes],
+      a,
+      ...(this.state.garnishLayout.size ? { l: encodeLayout(a, this.state.garnishLayout) } : {}),
+      ...(this.state.view ? { v: this.state.view } : {}),
       p: this.state.pours.map(({ id, ml }) => [id, ml]),
       ...(encodedActions.some((a) => a[0] !== 'p') ? { ac: encodedActions } : {}),
       ...(this.state.creatorName ? { n: this.state.creatorName } : {}),
@@ -538,6 +593,14 @@ export class MixologyEngine {
       }
 
       if (!volume) return false;
+      const ids = payload.a ?? [];
+      const garnishes = new Set(ids.filter((id): id is GarnishKind => this.registry.garnishes.has(id)));
+      const layout = decodeLayout(ids, garnishes, payload.l);
+      if (!layout || (payload.v !== undefined && !validView(payload.v))) return false;
+      this.clearLayout();
+      this.state.garnishes = garnishes;
+      this.state.garnishLayout = layout;
+      this.state.view = payload.v;
       this.state.actions = restoredActions;
       this.syncDerivedFromActions();
       this.state.shakerPours = [];
@@ -548,7 +611,6 @@ export class MixologyEngine {
       this.state.glassPattern = pattern && this.registry.glassPatterns.has(pattern) ? pattern : 'smooth';
       this.state.iceType = payload.i && this.registry.iceTypes.has(payload.i) ? payload.i as EngineState['iceType'] : 'cubes';
       this.state.iceTempered = this.state.iceType !== 'none' && typeof payload.it === 'number' ? Math.min(1, Math.max(0, payload.it)) : 0;
-      this.state.garnishes = new Set((payload.a ?? []).filter((id): id is GarnishKind => this.registry.garnishes.has(id)));
       this.state.creatorName = typeof payload.n === 'string' ? payload.n.trim().slice(0, 18) : '';
       this.state.customTitle = typeof payload.t === 'string' ? payload.t.trim().slice(0, 18) : '';
       this.state.techniqueDone = true;
@@ -599,7 +661,7 @@ export class MixologyEngine {
       if (action.type === 'stir' && this.state.iceType !== 'none') meltMl += mixedMl * (1/0.96 - 1);
     }
     const techniqueDilution = volume / (volume + meltMl);
-    const temperFactor = this.state.iceTempered > 0 ? 1 - this.state.iceTempered * 0.03 : 1;
+    const temperFactor = this.state.iceTempered > 0 ? 1 - this.state.iceTempered * 0.01 : 1;
     return Number(((alcohol / volume) * 100 * baseDilution * techniqueDilution * temperFactor).toFixed(1));
   }
 
@@ -827,6 +889,8 @@ export class MixologyEngine {
       iceType: this.state.iceType,
       iceTempered: this.state.iceTempered,
       garnishes: new Set(this.state.garnishes),
+      garnishLayout: new Map(this.state.garnishLayout),
+      view: this.state.view && [...this.state.view],
       pourStepMl: this.state.pourStepMl,
       activeCategory: this.state.activeCategory,
       liveMatchName,
@@ -835,7 +899,7 @@ export class MixologyEngine {
       aeration: foamProfile.aeration,
       hasSparkle: unshakenSparkle,
       canStir: totalVol > 0 && lastAction?.type !== 'stir',
-      canUndo: this.state.actions.length > 0 || this.state.shakerPours.length > 0,
+      canUndo: (this.state.craftStep === 'garnish' && this.layoutHistory.length > 0) || this.state.actions.length > 0 || this.state.shakerPours.length > 0,
       craftStep: this.state.craftStep,
       techniqueDone: this.state.techniqueDone,
       creatorName: this.state.creatorName,

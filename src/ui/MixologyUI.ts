@@ -7,6 +7,7 @@ import type {
   AnalysisResult,
   CraftStep,
   EngineSnapshot,
+  GarnishKind,
   GlassPattern,
   IngredientCategory,
   PosterTheme
@@ -107,6 +108,10 @@ export class MixologyUI {
 
     this.engine.subscribe((event, snapshot, payload) => this.onEngineEvent(event, snapshot, payload));
 
+    window.addEventListener('hashchange', () => {
+      const code = extractRecipeCodeFromUrl();
+      if (code && code !== this.engine.exportRecipeCode()) this.openSharedRecipe(code);
+    });
     const restored = restoreRecipeFromUrl(this.engine);
     if (restored) {
       this.isSharedArrival = true;
@@ -121,6 +126,8 @@ export class MixologyUI {
 
   attachRenderer(renderer: MixologyRenderer3D): void {
     this.renderer = renderer;
+    renderer.onGarnishMove = (kind, code) => this.engine.moveGarnish(kind, code, renderer.getServingView());
+    renderer.onPourContact = (sparkle, ml, duration) => this.sound.playPour(sparkle, ml, duration);
     this.renderer.onIceLand((iceType, hasLiquid) => {
       this.sound.playIceImpact(iceType, hasLiquid);
     });
@@ -608,6 +615,9 @@ export class MixologyUI {
       } else if (button.dataset.garnish) {
         this.engine.toggleGarnish(button.dataset.garnish);
         this.sound.playGarnish();
+        if (!button.dataset.garnish.startsWith('rim-') && this.engine.getSnapshot().garnishes.has(button.dataset.garnish as GarnishKind)) {
+          this.toast('拖动杯上的装饰调整位置，拖动杯身旋转');
+        }
       } else if (button.dataset.posterTheme) {
         const theme = button.dataset.posterTheme as PosterTheme;
         if (theme !== this.posterTheme) {
@@ -791,7 +801,6 @@ export class MixologyUI {
       this.stopGyroscope();
       this.shakeProgress = 0;
       this.engine.pourShakerIntoGlass(true);
-      this.sound.playStrainPour();
       this.toast('摇和起泡完成，已滤冰倒入杯中');
     }
   }
@@ -818,7 +827,6 @@ export class MixologyUI {
     } else if (snap.craftStep === 'pour') {
       if (snap.vesselMode === 'shaker' && snap.shakerVol > 0) {
         this.engine.pourShakerIntoGlass(true);
-        this.sound.playStrainPour();
       } else if (!snap.totalVol) {
         this.toast('请先倒入至少一种酒液或原料');
         return;
@@ -830,6 +838,7 @@ export class MixologyUI {
   }
 
   private async startGrandReveal(skipDelay: boolean): Promise<void> {
+    if (!skipDelay && this.renderer) this.engine.setServingView(this.renderer.getServingView());
     const analysis = this.engine.analyze();
     if (!analysis) {
       this.toast('杯内暂无酒液，请先注入原料');
@@ -879,6 +888,9 @@ export class MixologyUI {
     }
 
     // Capture EXACT live camera perspective & glass rotation in full 9:16 cinema ratio
+    this.engine.setServingView(this.renderer.getServingView());
+    this.lastAnalysis = this.engine.analyze()!;
+    this.renderDeliveryMeta(this.lastAnalysis);
     this.lastSnapshot = this.renderer.captureLiveSnapshot(900, 1600);
     this.clearPosterCache();
     this.lastDecodedSnapshot = await PosterGenerator.decodeImage(this.lastSnapshot);
@@ -1129,18 +1141,20 @@ export class MixologyUI {
       }
     } catch { /* ignore */ }
 
-    if (this.engine.importRecipeCode(candidate)) {
-      dialog.close();
-      this.isSharedArrival = true;
-      syncRecipeToUrl(this.engine);
-      this.renderer?.setSharedPreview(true);
-      this.renderer?.setDrinkVisible(true, false);
-      this.renderer?.resetCamera(true);
-      this.goToView('start');
-      this.toast('已按原配方还原好友特调');
-    } else {
-      this.toast('酒谱码无效，请确认粘贴完整');
-    }
+    if (this.openSharedRecipe(candidate)) dialog.close();
+    else this.toast('酒谱码无效，请确认粘贴完整');
+  }
+
+  private openSharedRecipe(code: string) {
+    if (!this.engine.importRecipeCode(code)) return false;
+    this.isSharedArrival = true;
+    syncRecipeToUrl(this.engine);
+    this.renderer?.setSharedPreview(true);
+    this.renderer?.setDrinkVisible(true, false);
+    this.renderer?.resetCamera(true);
+    this.goToView('start');
+    this.toast('已按原配方还原好友特调');
+    return true;
   }
 
   private goToView(nextView: AppView): void {
@@ -1202,6 +1216,7 @@ export class MixologyUI {
 
   private onEngineEvent(event: string, snapshot: EngineSnapshot, payload?: Record<string, unknown>): void {
     if (event === 'RESET' || event === 'POUR_UNDONE' || event === 'PRESET_APPLIED') {
+      this.sound.stopPour();
       this.renderer?.cancelPourEffects(snapshot.vesselMode);
     }
     if (snapshot.vesselMode!=='shaker' || !snapshot.shakerVol) {
@@ -1214,7 +1229,6 @@ export class MixologyUI {
       const ml = (payload.ml as number) ?? 30;
       const target = (payload.target as 'glass' | 'shaker') ?? 'glass';
       this.renderer?.triggerPourEffect(ing.color, ml, target, ing.sparkle);
-      this.sound.playPour(ing.sparkle, ml);
     }
     if (event === 'ICE_TEMPERED') this.renderer?.triggerFanTemper();
     if (event === 'VESSEL_MODE_CHANGED') {
@@ -1398,7 +1412,7 @@ export class MixologyUI {
               <div class="temper-bar"><i style="transform:scaleX(${snapshot.iceTempered})"></i></div>
             </div>
             <button id="fan-temper-btn" ${temperPct >= 100 ? 'disabled' : ''} class="mini-pill-btn caption-3 ${temperPct >= 100 ? 'active' : ''}" type="button">
-              ${ICONS.fan}<span>${temperPct >= 100 ? '已凝霜' : '扇风化冰'}</span>
+              ${ICONS.fan}<span>${temperPct >= 100 ? '已凝霜' : '轻扇醒冰'}</span>
             </button>
           </div>
         ` : ''}
@@ -1491,7 +1505,7 @@ export class MixologyUI {
         ${this.registry.getAllGarnishes().map((g) => `
           <button
             class="visual-card chip-wide ${snapshot.garnishes.has(g.id) ? 'active' : ''}"
-            data-garnish="${g.id}"
+            data-garnish="${g.id}" aria-pressed="${snapshot.garnishes.has(g.id)}"
             type="button"
             style="background-image:${getGarnishAsset(g.id)}"
           >

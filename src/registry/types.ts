@@ -92,7 +92,7 @@ export type GlassAction =
   | { readonly type: 'shaker-pour'; readonly pours: readonly Pour[]; readonly hasIce: boolean };
 
 export interface UndoResult {
-  readonly kind: 'pour' | 'stir' | 'shaker-pour' | 'shaker-item';
+  readonly kind: 'pour' | 'stir' | 'shaker-pour' | 'shaker-item' | 'garnish';
   readonly label: string;
   readonly ingredient?: Ingredient;
   readonly ml?: number;
@@ -131,6 +131,9 @@ export interface CocktailRule {
   readonly commentary: string;
 }
 
+// Camera relative to the drink. Angles in milliradians, distance in hundredths.
+export type ServingView = readonly [yaw: number, polar: number, distance: number];
+
 export interface EngineState {
   actions: GlassAction[];
   pours: Pour[];
@@ -143,6 +146,8 @@ export interface EngineState {
   iceType: IceType;
   iceTempered: number; // 0 to 1 (fan tempering progress)
   garnishes: Set<GarnishKind>;
+  garnishLayout: Map<GarnishKind, number>;
+  view?: ServingView;
   pourStepMl: number;
   activeCategory: IngredientCategory;
   craftStep: CraftStep;
@@ -180,6 +185,8 @@ export interface EngineSnapshot {
   readonly iceType: IceType;
   readonly iceTempered: number;
   readonly garnishes: ReadonlySet<GarnishKind>;
+  readonly garnishLayout: ReadonlyMap<GarnishKind, number>;
+  readonly view?: ServingView;
   readonly pourStepMl: number;
   readonly activeCategory: IngredientCategory;
   readonly liveMatchName: string;

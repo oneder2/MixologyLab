@@ -1,3 +1,7 @@
+import { GarnishDrag, positionGarnish, type Mount } from './garnishPlacement';
+import { movable, unpackPlacement } from '../engine/garnishLayout';
+import type { ServingView } from '../registry/types';
+import { FoldingFan } from './FoldingFan';
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { createGlassFrost } from './glassFrost';
 import { pourPath, strainPose } from './pourPath';
@@ -55,23 +59,11 @@ interface IceBody {
   entered: boolean;
 }
 
-interface GarnishAnimNode {
-  kind: GarnishKind;
+interface GarnishAnimNode extends Mount {
   group: THREE.Group;
-  targetPos: THREE.Vector3;
-  targetRot: THREE.Euler;
   targetScale: number;
   progress: number;
   removing: boolean;
-}
-
-interface MistParticle {
-  mesh: THREE.Mesh;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
 }
 
 const DRINK_RIG_SCALE = 0.54;
@@ -389,7 +381,7 @@ export class MixologyRenderer3D {
   private readonly stageRig = new THREE.Group();
   private readonly cocktailGroup = new THREE.Group();
   private readonly shakerGroup = new THREE.Group();
-  private readonly fanGroup = new THREE.Group();
+  private readonly fanGroup = new FoldingFan();
   private readonly jiggerGroup = new THREE.Group();
   private readonly barspoonGroup = new THREE.Group();
   private readonly effects = new THREE.Group();
@@ -499,6 +491,11 @@ export class MixologyRenderer3D {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private draggingGlass = false;
+  private editingGarnishes = false;
+  private garnishDrag?: GarnishDrag;
+  private layout: EngineSnapshot['garnishLayout'] = new Map();
+  private servingView?: ServingView;
+  onGarnishMove?: (kind: GarnishKind, placement: number) => void;
   private lastDragClientX = 0;
   private glassSpinVel = 0;
   private glassSpinClinkCooldown = 0;
@@ -519,17 +516,16 @@ export class MixologyRenderer3D {
   private immersion = 0;
   private chips?: THREE.InstancedMesh;
   private iceWave?: { x: number; z: number; age: number; strength: number };
-  private mistParticles: MistParticle[] = [];
   private activePours: ActivePour[] = [];
   private ripples: Ripple[] = [];
 
-  private fanAnimTime = 0;
   private jiggerAnim?: { age: number; duration: number; color: string; sparkle: boolean; target: VesselMode };
   private shakerPourBackAnim?: { age: number; duration: number; color: string; ml: number; pouredStream: boolean };
   private shakingActive = false;
   private shakeIntensity = 1;
   private revealMode = false;
   private onEnvLoadedCallback?: () => void;
+  onPourContact?: (sparkle: boolean, ml: number, duration: number) => void;
   private onIceLandCallback?: (iceType: string, hasLiquid: boolean) => void;
   private lastIceSoundTime = 0;
 
@@ -632,7 +628,6 @@ export class MixologyRenderer3D {
     this.setupLighting();
     this.initBarEnvironment();
     this.initShaker();
-    this.initFoldingFan();
     this.initJigger();
     this.initBarspoon();
     this.initBubbles();
@@ -876,6 +871,12 @@ export class MixologyRenderer3D {
     }
   }
 
+  getServingView(): ServingView {
+    const yaw = this.controls.getAzimuthalAngle() - this.cocktailGroup.rotation.y;
+    return [Math.round(Math.atan2(Math.sin(yaw),Math.cos(yaw))*1000),
+      Math.round(this.controls.getPolarAngle()*1000), Math.round(this.controls.getDistance()*100)];
+  }
+
   resetCamera(initial = false): void {
     const portrait = this.camera.aspect < .85;
     if (!this.drinkVisible) {
@@ -887,7 +888,14 @@ export class MixologyRenderer3D {
       this.camera.position.set(0,portrait ? 2.15 : 2.05,portrait ? 8.2 : 6.6);
       this.framing.move({y:this.controls.target.y,z:-2.1,shift:0},0);
     } else if (initial) {
-      this.frameDrink(studioDistance(portrait,this.activeGlassSpec.id === 'rocks'),0);
+      const view = this.sharedPreview && this.servingView;
+      if (view) {
+        // Keep the bar behind the drink, rotating the vessel relative to it.
+        this.cocktailGroup.rotation.y = -view[0]/1000;
+        this.camera.position.setFromSphericalCoords(1,view[1]/1000,0).add(this.controls.target);
+      }
+      const distance = studioDistance(portrait,this.activeGlassSpec.id === 'rocks');
+      this.frameDrink(view ? Math.max(distance*.86,view[2]/100) : distance,0);
     }
     this.updateCameraViewOffset();
     this.controls.update();
@@ -925,12 +933,20 @@ export class MixologyRenderer3D {
       this.rebuildIce(snapshot.iceType, true);
     }
     this.iceTempered = snapshot.iceType === 'none' ? 0 : snapshot.iceTempered;
+    if (snapshot.craftStep !== 'ice') this.endFan();
     if (!this.iceTempered || this.motionPreference.matches) {
       this.setFrost(this.iceTempered);
       this.endFan();
     }
     this.applyIceTemperingVisual();
-    this.rebuildGarnishes(snapshot.garnishes);
+    this.editingGarnishes = snapshot.craftStep === 'garnish';
+    this.servingView = snapshot.view;
+    if (glassChanged || !this.editingGarnishes) this.finishGarnishDrag(false);
+    const changed = glassChanged || snapshot.garnishes.size !== this.activeGarnishes.size ||
+      [...snapshot.garnishes].some(id => !this.activeGarnishes.has(id) ||
+        this.layout.get(id) !== snapshot.garnishLayout.get(id));
+    this.layout = snapshot.garnishLayout;
+    if (changed) this.rebuildGarnishes(snapshot.garnishes);
     this.updateShakerLiquid(snapshot);
 
     if (!snapshot.totalVol) {
@@ -1848,47 +1864,11 @@ export class MixologyRenderer3D {
   }
 
   private endFan() {
-    this.fanAnimTime = 0;
     this.fanGroup.visible = false;
-    for (const mist of this.mistParticles) {
-      this.effects.remove(mist.mesh);
-      disposeObject3D(mist.mesh);
-    }
-    this.mistParticles.length = 0;
   }
 
   triggerFanTemper(): void {
-    if (this.motionPreference.matches) return;
-    this.endFan();
-    this.fanAnimTime = 1.25;
-    this.fanGroup.visible = true;
-
-    const spec = this.activeGlassSpec;
-    for (let i = 0; i < 12; i++) {
-      const puff = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11 + Math.random() * 0.08, 10, 8),
-        new THREE.MeshBasicMaterial({
-          color: 0xdff6ff,
-          transparent: true,
-          opacity: 0.45,
-          depthWrite: false
-        })
-      );
-      puff.position.set(
-        spec.rimRadius * 0.85 + Math.random() * 0.25,
-        spec.rimY - 0.05 + (Math.random() - 0.5) * 0.45,
-        0.3 + (Math.random() - 0.5) * 0.4
-      );
-      this.effects.add(puff);
-      this.mistParticles.push({
-        mesh: puff,
-        vx: -(1.3 + Math.random() * 0.7),
-        vy: 0.18 + Math.random() * 0.32,
-        vz: (Math.random() - 0.5) * 0.4,
-        age: 0,
-        life: 0.75 + Math.random() * 0.35
-      });
-    }
+    if (!this.motionPreference.matches) this.fanGroup.start();
   }
 
   rebuildGarnishes(garnishes: ReadonlySet<GarnishKind>): void {
@@ -1902,6 +1882,15 @@ export class MixologyRenderer3D {
         node.removing = false;
       }
     });
+
+    for (const [kind,node] of this.garnishNodes) {
+      if (node.removing || this.garnishDrag?.node === node) continue;
+      positionGarnish(node, this.activeGlassSpec, this.layout.get(kind));
+      if (node.progress === 1) {
+        node.group.position.copy(node.targetPos);
+        node.group.rotation.copy(node.targetRot);
+      }
+    }
 
     // Spawn newly added garnishes with smooth drop-in clip animation
     garnishes.forEach((kind) => {
@@ -2296,15 +2285,19 @@ export class MixologyRenderer3D {
       targetPos.set(0, rimY + 0.004, 0);
     }
 
-    return {
+    const node = {
       kind,
       group,
+      anchor: targetPos.clone(),
+      tilt: new THREE.Quaternion().setFromEuler(targetRot),
       targetPos,
       targetRot,
       targetScale,
       progress: 0,
       removing: false
     };
+    positionGarnish(node, spec, this.layout.get(kind));
+    return node;
   }
 
   /**
@@ -2442,7 +2435,14 @@ export class MixologyRenderer3D {
     this.camera.fov = 34;
     this.camera.aspect = width / height;
     this.camera.position.set(dist * 0.22, centerY + 0.92, dist * 0.97);
-    this.camera.lookAt(0, centerY - 0.34, 0);
+    if (this.servingView) {
+      const [yaw,polar,distance] = this.servingView;
+      this.cocktailGroup.rotation.y = -yaw/1000;
+      this.camera.fov = prevFov;
+      this.camera.position.setFromSphericalCoords(distance/100, polar/1000,0);
+      this.camera.position.y += this.getGlassBodyCenterY();
+      this.camera.lookAt(0,this.getGlassBodyCenterY(),0);
+    } else this.camera.lookAt(0, centerY - 0.34, 0);
     this.camera.updateProjectionMatrix();
 
     this.renderer.setDrawingBufferSize(width, height, 1);
@@ -2525,7 +2525,44 @@ export class MixologyRenderer3D {
     return dataUrl;
   }
 
+  private pickGarnish(event: PointerEvent, rect: DOMRect) {
+    let picked: GarnishAnimNode | undefined;
+    let nearest = Infinity;
+    let pixels = event.pointerType === 'touch' ? 27 : 12;
+    for (const node of this.garnishNodes.values()) {
+      if (node.removing || !movable(node.kind)) continue;
+      const hit = this.raycaster.intersectObject(node.group,true)[0];
+      if (hit && hit.distance < nearest) {
+        nearest = hit.distance;
+        picked = node;
+      } else if (nearest === Infinity) {
+        const projected = node.group.getWorldPosition(new THREE.Vector3()).project(this.camera);
+        const distance = Math.hypot((projected.x-this.pointerNdc.x)*rect.width/2,
+          (projected.y-this.pointerNdc.y)*rect.height/2);
+        if (distance < pixels) { picked = node; pixels = distance; }
+      }
+    }
+    return picked;
+  }
+
+  private finishGarnishDrag(commit: boolean) {
+    const drag = this.garnishDrag;
+    if (!drag) return;
+    this.garnishDrag = undefined;
+    const { node, placement } = drag;
+    if (commit && placement !== undefined) this.onGarnishMove?.(node.kind, placement);
+    else {
+      positionGarnish(node,this.activeGlassSpec,this.layout.get(node.kind));
+      const group = this.garnishNodes.get(node.kind)?.group;
+      group?.position.copy(node.targetPos);
+      group?.rotation.copy(node.targetRot);
+    }
+    this.controls.enableRotate = true;
+    this.renderer.domElement.style.cursor = 'grab';
+  }
+
   private handlePointerDown(event: PointerEvent): void {
+    this.finishGarnishDrag(false);
     this.pointers.add(event.pointerId);
     this.framing.takeControl();
     this.glassSpinVel = 0;
@@ -2537,6 +2574,19 @@ export class MixologyRenderer3D {
     if (!rect.width || !rect.height) return;
     this.pointerNdc.set(2*(event.clientX-rect.left)/rect.width-1, 1-2*(event.clientY-rect.top)/rect.height);
     this.raycaster.setFromCamera(this.pointerNdc,this.camera);
+    if (this.editingGarnishes && !this.sharedPreview && !this.revealMode) {
+      const picked = this.pickGarnish(event,rect);
+      if (picked) {
+        picked.progress = 1;
+        picked.group.position.copy(picked.targetPos);
+        picked.group.rotation.copy(picked.targetRot);
+        picked.group.scale.setScalar(picked.targetScale);
+        this.garnishDrag = new GarnishDrag(picked,event,this.camera,this.garnishGroup,rect.height,this.activeGlassSpec);
+        this.controls.enableRotate = false;
+        this.renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+    }
     if (!this.raycaster.intersectObject(this.glassMesh,false).length) return;
     this.draggingGlass = true;
     this.lastDragClientX = event.clientX;
@@ -2547,6 +2597,10 @@ export class MixologyRenderer3D {
   }
 
   private handlePointerMove(event: PointerEvent): void {
+    if (this.garnishDrag?.pointer.pointerId === event.pointerId) {
+      this.garnishDrag.move(event);
+      return;
+    }
     if (!this.draggingGlass || !this.pointers.has(event.pointerId)) return;
     const torque = (event.clientX - this.lastDragClientX)*.012;
     const dt = Math.max(.008,(event.timeStamp-this.lastDragTime)/1000);
@@ -2559,6 +2613,10 @@ export class MixologyRenderer3D {
 
   private handlePointerUp(event: PointerEvent): void {
     if (!this.pointers.delete(event.pointerId)) return;
+    if (this.garnishDrag?.pointer.pointerId === event.pointerId) {
+      if (event.type === 'pointerup') this.garnishDrag.move(event);
+      this.finishGarnishDrag(event.type === 'pointerup');
+    }
     this.draggingGlass = false;
     if (event.type === 'pointercancel' || event.timeStamp-this.lastDragTime > 85 || this.motionPreference.matches) {
       this.glassSpinVel = 0;
@@ -2844,31 +2902,6 @@ export class MixologyRenderer3D {
     this.shakerGroup.position.x = this.shakerCurrentX;
   }
 
-  private initFoldingFan(): void {
-    const paperMat = new THREE.MeshStandardMaterial({
-      color: 0xf7efe1,
-      roughness: 0.72,
-      side: THREE.DoubleSide
-    });
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.55 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.4, side: THREE.DoubleSide });
-
-    const fanLeaf = new THREE.Mesh(new THREE.RingGeometry(0.42, 1.38, 18, 1, Math.PI * 0.16, Math.PI * 0.68), paperMat);
-    const goldBorder = new THREE.Mesh(new THREE.RingGeometry(1.28, 1.39, 18, 1, Math.PI * 0.16, Math.PI * 0.68), trimMat);
-    goldBorder.position.z = 0.006;
-    this.fanGroup.add(fanLeaf, goldBorder);
-
-    for (let i = 0; i <= 10; i++) {
-      const ang = Math.PI * 0.16 + (i / 10) * Math.PI * 0.68;
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.028, 1.36, 0.018), bambooMat);
-      rib.position.set(Math.cos(ang) * 0.68, Math.sin(ang) * 0.68, -0.01);
-      rib.rotation.z = ang - Math.PI / 2;
-      this.fanGroup.add(rib);
-    }
-
-    this.fanGroup.position.set(1.45, 1.8, 0.85);
-  }
-
   private initJigger(): void {
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6b450, metalness: 0.9, roughness: 0.16 });
     const topCone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.54, 24, 1, true), brassMat);
@@ -2951,11 +2984,13 @@ export class MixologyRenderer3D {
     return this.revealSparkles;
   }
 
+  private get iceScale() { return 1 - .02 * this.iceTempered; }
+
   private applyIceTemperingVisual(): void {
     const t = this.iceTempered;
     this.iceUniforms.uTemper.value = t;
     this.iceBodies.forEach((body) => {
-      const shrink = 1 - t * 0.06;
+      const shrink = this.iceScale;
       body.mesh.scale.setScalar(shrink * (body.mesh.userData.size ?? 1));
     });
   }
@@ -2980,7 +3015,7 @@ export class MixologyRenderer3D {
   }
 
   private fillHeight(fill: number, immersion: number): number {
-    const volume = displacedVolume(fill,this.activeIceType,immersion,1-this.iceTempered*.06);
+    const volume = displacedVolume(fill,this.activeIceType,immersion,this.iceScale);
     return liquidHeight(volume, this.activeGlassSpec.bottomRadius, this.activeGlassSpec.topRadius);
   }
 
@@ -3048,7 +3083,7 @@ export class MixologyRenderer3D {
     if (!this.iceBodies.length || !dt) return;
     const spec = this.activeGlassSpec;
     const hasLiquid = this.currentFillRatio > .0001;
-    const scale = 1-this.iceTempered*.06;
+    const scale = this.iceScale;
     const upper = this.targetFluidBins.at(-1);
     const liquidDensity = upper?.density ?? 1;
     const subSteps = Math.max(1,Math.ceil(dt*90));
@@ -3281,6 +3316,10 @@ export class MixologyRenderer3D {
     // Animate garnish add / remove smoothly
     const toDelete: GarnishKind[] = [];
     this.garnishNodes.forEach((node, kind) => {
+      if (this.garnishDrag?.node === node && this.garnishDrag.placement !== undefined) {
+        node.group.position.copy(node.targetPos);
+        node.group.rotation.copy(node.targetRot);
+      }
       if (node.removing) {
         node.progress = Math.max(0, node.progress - dt * 4.2);
         const eased = node.progress * node.progress;
@@ -3316,7 +3355,15 @@ export class MixologyRenderer3D {
         const floatY = Math.min(spec.rimY - 0.06, spec.liquidBottomY + curH + 0.025 + Math.sin(this.elapsed * 2.1) * 0.008);
         node.targetPos.y = floatY;
         node.group.position.y += (floatY - node.group.position.y) * Math.min(1, dt * 6);
-        node.group.rotation.y += dt * 0.14;
+        const placement = this.garnishDrag?.node === node
+          ? this.garnishDrag.placement : this.layout.get(kind);
+        const radius = this.getGlassInnerRadiusAtY(floatY);
+        const polar = placement === undefined ? undefined : unpackPlacement(placement);
+        const r = Math.min(Math.max(.01,radius-.27), polar ? polar.radius * spec.rimRadius : .2);
+        const angle = polar?.angle ?? Math.atan2(node.anchor.z,node.anchor.x);
+        node.group.position.x = node.targetPos.x = r*Math.cos(angle);
+        node.group.position.z = node.targetPos.z = r*Math.sin(angle);
+        node.group.rotation.y = node.targetRot.y + Math.sin(this.elapsed*.7)*.05;
       }
     });
     toDelete.forEach((kind) => this.garnishNodes.delete(kind));
@@ -3522,16 +3569,7 @@ export class MixologyRenderer3D {
     }
 
     this.setFrost(THREE.MathUtils.damp(this.frost.value, this.iceTempered, 4, dt));
-    if (this.fanAnimTime > 0) {
-      this.fanAnimTime -= dt;
-      const spec = this.activeGlassSpec;
-      const wave = Math.sin(this.elapsed * 16);
-      this.fanGroup.position.set(spec.rimRadius * 0.62, spec.rimY + 0.22 + wave * 0.08, 0.95);
-      this.fanGroup.rotation.set(0.25, -0.45 + wave * 0.35, -0.32 + wave * 0.34);
-      if (this.fanAnimTime <= 0) {
-        this.fanGroup.visible = false;
-      }
-    }
+    if (this.fanGroup.visible) this.fanGroup.step(frameSeconds, this.activeGlassSpec, this.controls.getAzimuthalAngle());
 
     // Jigger & Barspoon sparkling guide positioning (strictly outside rim — zero clipping!)
     const spec = this.activeGlassSpec;
@@ -3605,9 +3643,10 @@ export class MixologyRenderer3D {
       const headT = Math.min(end,Math.max(0,(p-.09)/.09));
       const tailT = p>.78 ? (p-.78)/.22 : 0;
 
-      if (headT >= end*.99 && !pour.impulsedIce && pour.target === 'glass') {
+      if (headT >= end*.99 && !pour.impulsedIce) {
         pour.impulsedIce = true;
-        this.applyPourImpulseToIce(pour.ml, pour.sparkle);
+        this.onPourContact?.(pour.sparkle, pour.ml, pour.duration * (1-p));
+        if (pour.target === 'glass') this.applyPourImpulseToIce(pour.ml, pour.sparkle);
       }
       if (headT >= end*.99 && !pour.rippled && pour.target === 'glass') {
         pour.rippled = true;
@@ -3673,22 +3712,6 @@ export class MixologyRenderer3D {
       this.cocktailGroup.position.y = .065*Math.sin(this.liftAge*Math.PI)**2;
       this.cocktailGroup.rotation.z += (0 - this.cocktailGroup.rotation.z) * 0.16;
     }
-
-    this.mistParticles = this.mistParticles.filter((m) => {
-      m.age += dt;
-      const p = m.age / m.life;
-      if (p >= 1) {
-        this.effects.remove(m.mesh);
-        disposeObject3D(m.mesh);
-        return false;
-      }
-      m.mesh.position.x += m.vx * dt;
-      m.mesh.position.y += m.vy * dt;
-      m.mesh.position.z += m.vz * dt;
-      m.mesh.scale.setScalar(1 + p * 1.4);
-      (m.mesh.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - p);
-      return true;
-    });
 
     this.ripples = this.ripples.filter((ripple) => {
       ripple.age += dt;

@@ -1,4 +1,4 @@
-import { expandLink } from '../poster/compactLink';
+import { compactLink, expandLink } from '../poster/compactLink';
 import type { MixologyEngine } from '../engine/MixologyEngine';
 
 export function recipeUrl(href: string, code?: string): string {
@@ -9,11 +9,11 @@ export function recipeUrl(href: string, code?: string): string {
 }
 
 export function buildShareUrl(code: string): string {
-  return recipeUrl(window.location.href, code);
+  return compactLink(recipeUrl(window.location.href, code));
 }
 
 export function syncRecipeToUrl(engine: MixologyEngine): void {
-  const url = recipeUrl(location.href, engine.getTotalVolume() ? engine.exportRecipeCode() : undefined);
+  const url = engine.getTotalVolume() ? buildShareUrl(engine.exportRecipeCode()) : recipeUrl(location.href);
   if (url !== location.href) history.replaceState(history.state, '', url);
 }
 
