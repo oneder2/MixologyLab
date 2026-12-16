@@ -1,12 +1,11 @@
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
-import { addGlassFinish } from './glassFrost';
+import { createGlassFrost } from './glassFrost';
 import { pourPath, strainPose } from './pourPath';
 import { OrbitFraming, studioDistance } from './OrbitFraming';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildFluidColumn, deliveredFraction, FLUID_BINS, mixOpticalFluid, type FluidBin, type FluidTransitionMeta } from './fluidColumn';
 import { opticalProfile, interfaceMotion } from './fluidOptics';
 import { liquidHeight, displacedVolume, submergedFraction } from './liquidHeight';
-import { RenderBudget } from './RenderBudget';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -246,7 +245,7 @@ function createGlassPatternTextures(pattern: GlassPattern): {
 } {
   if (pattern === 'smooth') return {};
 
-  const size = 384;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -259,15 +258,17 @@ function createGlassPatternTextures(pattern: GlassPattern): {
       const u = x / size;
       let h = 0;
       if (pattern === 'vertical-ribs') {
-        const flute = Math.abs(Math.cos(u * Math.PI * 24));
+        const flute = Math.abs(Math.cos(u * Math.PI * 28));
         const bodyMask = Math.min(1, Math.sin(Math.min(0.96, Math.max(0.04, v)) * Math.PI) * 1.8);
         h = Math.pow(flute, 0.68) * bodyMask;
       } else if (pattern === 'diamond-cut') {
-        // A pair of bevels along each diagonal preserves a flat, clear centre.
-        const a = Math.abs((u*16 + v*5) % 1 - .5);
-        const b = Math.abs((u*16 - v*5 + 5) % 1 - .5);
-        const groove = Math.max(0, 1 - Math.min(a,b)/.11);
-        h = -.47*groove;
+        const diagA = Math.abs(((u * 14 + v * 9) % 1) - 0.5) * 2;
+        const diagB = Math.abs(((u * 14 - v * 9 + 14) % 1) - 0.5) * 2;
+        const pyramid = 1.0 - Math.max(diagA, diagB);
+        const crossGroove = Math.min(diagA, diagB) < 0.08 ? -0.35 : 0;
+        const girdle = Math.abs(v - 0.72) < 0.03 ? 0.85 : 1.0;
+        const lipFade = v > 0.86 ? Math.max(0, 1 - (v - 0.86) / 0.1) : 1.0;
+        h = (pyramid * 1.15 + crossGroove) * girdle * lipFade;
       } else if (pattern === 'hammered') {
         const cols = 14;
         const rows = 10;
@@ -290,8 +291,8 @@ function createGlassPatternTextures(pattern: GlassPattern): {
       const r = height[y * size + ((x + 1) % size)];
       const u = height[((y - 1 + size) % size) * size + x];
       const d = height[((y + 1) % size) * size + x];
-      const nx = (l - r) * strength * .5;
-      const ny = (u - d) * strength * .5;
+      const nx = (l - r) * strength;
+      const ny = (u - d) * strength;
       const nz = 1.0;
       const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
       const idx = (y * size + x) * 4;
@@ -305,7 +306,7 @@ function createGlassPatternTextures(pattern: GlassPattern): {
   const normalMap = new THREE.CanvasTexture(canvas);
   normalMap.wrapS = THREE.RepeatWrapping;
   normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(1, 1);
+  normalMap.repeat.set(2, 1.25);
   return { normalMap };
 }
 
@@ -398,7 +399,12 @@ export class MixologyRenderer3D {
   private readonly frost = { value: 0 };
   private readonly touch = matchMedia('(pointer: coarse)').matches;
   private glassMesh?: THREE.Mesh;
-  private updateFinish?: ReturnType<typeof addGlassFinish>;
+  private frostWalls?: THREE.Group;
+
+  private setFrost(level: number): void {
+    this.frost.value = level;
+    if (this.frostWalls) this.frostWalls.visible = level > .001;
+  }
   private crystalBaseMesh?: THREE.Mesh;
   private causticDisc?: THREE.Mesh;
   private liquidMesh?: THREE.Mesh;
@@ -745,7 +751,7 @@ export class MixologyRenderer3D {
     this.cancelPourEffects(snapshot.vesselMode);
     this.syncFromSnapshot(snapshot);
     this.endFan();
-    this.frost.value = this.iceTempered;
+    this.setFrost(this.iceTempered);
     this.currentFillRatio = this.targetFillRatio;
     this.currentFoamLevel = this.targetFoamLevel;
     this.fluidAnim = undefined;
@@ -920,7 +926,7 @@ export class MixologyRenderer3D {
     }
     this.iceTempered = snapshot.iceType === 'none' ? 0 : snapshot.iceTempered;
     if (!this.iceTempered || this.motionPreference.matches) {
-      this.frost.value = this.iceTempered;
+      this.setFrost(this.iceTempered);
       this.endFan();
     }
     this.applyIceTemperingVisual();
@@ -1208,14 +1214,9 @@ export class MixologyRenderer3D {
     const lastPt = spec.outerPoints[spec.outerPoints.length - 1];
     densePts.push(new THREE.Vector2(lastPt[0], lastPt[1]));
 
-    const glassGeo = new THREE.LatheGeometry(densePts, 128);
-    // Use bowl height for the normal map too. The default lathe UV includes
-    // the stem and doubles back down the inside, misaligning the engravings.
-    const { position, uv } = glassGeo.attributes;
-    for (let i=0; i<position.count; i++) {
-      const h = (position.getY(i)-spec.liquidBottomY)/(spec.rimY-spec.liquidBottomY);
-      uv.setY(i,THREE.MathUtils.clamp(h,0,1));
-    }
+    // Keep the full meridian UV. The same cut catches light across the foot,
+    // stem, bowl and return surface, independent of the liquid height.
+    const glassGeo = new THREE.LatheGeometry(densePts, 96);
     glassGeo.userData.basePositions = (glassGeo.attributes.position.array as Float32Array).slice();
 
     // Ultra-glossy optical lead crystal material (zero milky haze on smooth!)
@@ -1243,7 +1244,9 @@ export class MixologyRenderer3D {
       depthWrite: false
     });
     this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
-    this.updateFinish = addGlassFinish(this.glassMesh, spec, this.scene.environment!, this.frost);
+    this.frostWalls = createGlassFrost(glassGeo, spec, this.frost);
+    this.glassMesh.add(this.frostWalls);
+    this.setFrost(this.frost.value);
     this.glassMesh.renderOrder = 6;
     this.cocktailGroup.add(this.glassMesh);
     // A narrow highlight keeps the lip readable against the bottle shelf.
@@ -1268,8 +1271,8 @@ export class MixologyRenderer3D {
         transparent: true,
         opacity: 0.18,
         ior: 1.58,
-        dispersion: this.touch ? 0 : 1.05,
-        iridescence: this.touch ? 0 : 0.26,
+        dispersion: 1.05,
+        iridescence: 0.26,
         thickness: 0.65,
         envMapIntensity: 2.8,
         depthWrite: false
@@ -1604,11 +1607,9 @@ export class MixologyRenderer3D {
           if (pattern === 'vertical-ribs') {
             deltaR = Math.cos(ang * 24) * 0.026 * env;
           } else if (pattern === 'diamond-cut') {
-            const h = (by-spec.liquidBottomY)/(spec.rimY-spec.liquidBottomY);
-            const u = ang/(Math.PI*2);
-            const d1 = Math.abs((u*16 + h*5 + 16) % 1 - .5);
-            const d2 = Math.abs((u*16 - h*5 + 16) % 1 - .5);
-            deltaR = -.023 * Math.max(0, 1-Math.min(d1,d2)/.22) * env;
+            const d1 = Math.abs((((ang / (Math.PI * 2)) * 16 + v * 7) % 1 + 1) % 1 - 0.5) * 2;
+            const d2 = Math.abs((((ang / (Math.PI * 2)) * 16 - v * 7) % 1 + 1) % 1 - 0.5) * 2;
+            deltaR = (0.5 - Math.max(d1, d2)) * 0.042 * env;
           } else if (pattern === 'hammered') {
             deltaR = (Math.sin(ang * 14 + Math.floor(v * 9) * 1.6) * Math.cos(v * Math.PI * 9)) * 0.022 * env;
           }
@@ -1641,9 +1642,10 @@ export class MixologyRenderer3D {
           ? 0.82
           : 0;
 
-    this.updateFinish?.(pattern,cached.normalMap);
     mat.normalMap = cached.normalMap ?? null;
     mat.normalScale.setScalar(scaleVal);
+    mat.clearcoatNormalMap = mat.normalMap;
+    mat.clearcoatNormalScale.setScalar(scaleVal * .9);
 
     if (pattern === 'smooth') {
       // Completely glossy mirror-clear crystal (zero matte haze!)
@@ -1659,22 +1661,15 @@ export class MixologyRenderer3D {
       mat.side = THREE.FrontSide;
     } else {
       mat.roughness = 0.02;
-      mat.clearcoat = .32;
-      mat.clearcoatRoughness = .045;
-      mat.metalness = .025;
-      mat.transmission = .93;
-      mat.opacity = .36;
+      mat.clearcoat = 1.0;
+      mat.clearcoatRoughness = 0.02;
+      mat.metalness = 0.08;
+      mat.transmission = 0.92;
+      mat.opacity = 0.42;
       mat.dispersion = pattern === 'diamond-cut' ? 1.1 : 0.85;
       mat.iridescence = pattern === 'diamond-cut' ? 0.42 : 0.32;
-      mat.envMapIntensity = 2.55;
+      mat.envMapIntensity = 2.65;
       mat.side = THREE.DoubleSide;
-    }
-    mat.specularIntensity = pattern === 'smooth' ? 2.5 : 1.85;
-    // Avoid rendering the back wall a second time through the transmission buffer.
-    if (this.touch) {
-      mat.side = THREE.FrontSide;
-      mat.dispersion = 0;
-      mat.iridescence = 0;
     }
     mat.needsUpdate = true;
   }
@@ -2400,7 +2395,7 @@ export class MixologyRenderer3D {
     const prevFoam = this.currentFoamLevel;
     const prevSwirl = this.swirlEnergy;
     const prevFrost = this.frost.value;
-    this.frost.value = this.iceTempered;
+    this.setFrost(this.iceTempered);
     const prevVisible = this.cocktailGroup.visible;
     const prevShakerVisible = this.shakerGroup.visible;
     const prevFanVisible = this.fanGroup.visible;
@@ -2450,8 +2445,7 @@ export class MixologyRenderer3D {
     this.camera.lookAt(0, centerY - 0.34, 0);
     this.camera.updateProjectionMatrix();
 
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
+    this.renderer.setDrawingBufferSize(width, height, 1);
     this.renderer.render(this.scene, this.camera);
     const dataUrl = this.renderer.domElement.toDataURL('image/png', 1);
 
@@ -2467,7 +2461,7 @@ export class MixologyRenderer3D {
     this.currentMixFactor = prevMix;
     this.currentFoamLevel = prevFoam;
     this.swirlEnergy = prevSwirl;
-    this.frost.value = prevFrost;
+    this.setFrost(prevFrost);
     this.fluidAnim = prevFluidAnim;
     this.liquidUniforms.uFluidProgress.value = prevFluidProgress;
     this.liquidUniforms.uFluidMode.value = prevFluidMode;
@@ -2484,8 +2478,7 @@ export class MixologyRenderer3D {
     this.camera.position.copy(prevPos);
     this.camera.lookAt(prevTarget);
     this.updateCameraViewOffset();
-    this.renderer.setPixelRatio(prevPixelRatio);
-    this.renderer.setSize(prevSize.x, prevSize.y, false);
+    this.renderer.setDrawingBufferSize(prevSize.x, prevSize.y, prevPixelRatio);
     this.renderer.render(this.scene, this.camera);
 
     return dataUrl;
@@ -2516,8 +2509,7 @@ export class MixologyRenderer3D {
     this.camera.setViewOffset(width,height,0,height*liveShift,width,height);
     this.camera.updateProjectionMatrix();
 
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
+    this.renderer.setDrawingBufferSize(width, height, 1);
     this.renderer.render(this.scene, this.camera);
     const dataUrl = this.renderer.domElement.toDataURL('image/png', 1);
 
@@ -2527,8 +2519,7 @@ export class MixologyRenderer3D {
     this.barspoonGroup.visible = prevSpoonVisible;
     this.camera.aspect = prevAspect;
     this.updateCameraViewOffset();
-    this.renderer.setPixelRatio(prevPixelRatio);
-    this.renderer.setSize(prevSize.x, prevSize.y, false);
+    this.renderer.setDrawingBufferSize(prevSize.x, prevSize.y, prevPixelRatio);
     this.renderer.render(this.scene, this.camera);
 
     return dataUrl;
@@ -3349,7 +3340,6 @@ export class MixologyRenderer3D {
     }
   }
 
-  private readonly budget = new RenderBudget();
   private posterOpen = false;
 
   setPosterOpen(open: boolean): void {
@@ -3370,9 +3360,10 @@ export class MixologyRenderer3D {
       this.frameDrink(scaled(this.framing.destinationDistance));
     }
     this.updateCameraViewOffset();
-    const ratio = this.budget.resize(width, height, window.devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches);
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(width, height, false);
+    // Lock the original full-quality live scale. Slow frames should never
+    // change the crystal's sampling density or invalidate the room cache.
+    const ratio = Math.min(window.devicePixelRatio || 1, this.touch ? 1.5 : 2);
+    this.renderer.setDrawingBufferSize(width, height, ratio);
   }
 
   // Cache only the stationary room on touch devices. Store linear HDR so the
@@ -3430,10 +3421,6 @@ export class MixologyRenderer3D {
       return;
     }
 
-    if (!this.posterOpen) {
-      const ratio = this.budget.sample(time - this.lastTime);
-      if (ratio !== undefined) this.renderer.setPixelRatio(ratio);
-    }
     const frameSeconds = Math.max(.001,Math.min(.12,(time-this.lastTime)/1000));
     const dt = Math.min(.045,frameSeconds);
     this.lastTime = time;
@@ -3534,7 +3521,7 @@ export class MixologyRenderer3D {
       }
     }
 
-    this.frost.value = THREE.MathUtils.damp(this.frost.value, this.iceTempered, 4, dt);
+    this.setFrost(THREE.MathUtils.damp(this.frost.value, this.iceTempered, 4, dt));
     if (this.fanAnimTime > 0) {
       this.fanAnimTime -= dt;
       const spec = this.activeGlassSpec;

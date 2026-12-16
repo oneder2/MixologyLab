@@ -17,3 +17,9 @@ it('uses the submerged cap of a sphere, not the cylinder enclosing it', () => {
   expect(submergedFraction(.25,1,'sphere')).toBeCloseTo(.15625);
   expect(submergedFraction(.25,1,'block')).toBeCloseTo(.25);
 });
+
+it('converts volume into height for cylindrical and flared glasses', () => {
+  expect(liquidHeight(0.3,1,1)).toBe(0.3);
+  expect(liquidHeight(0.3,0.18,1.38)).toBeCloseTo(0.621,2);
+  expect(liquidHeight(1,0.18,1.38)).toBeCloseTo(1);
+});
