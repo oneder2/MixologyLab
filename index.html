@@ -51,7 +51,12 @@
       setTimeout(function(){
         const el=document.querySelector('#boot');
         if(el && !el.classList.contains('ready') && !el.querySelector('button')) {
-          el.innerHTML='<span>载入时间较长，请检查网络</span><button onclick="location.reload()">重新加载</button>';
+          let saved;
+          try { saved=localStorage.getItem('mixology.language'); } catch {}
+          const lang = [saved, ...(navigator.languages || [navigator.language])].find(v=>/^(zh|ja|en)(-|$)/i.test(v)) || 'en';
+          const [message, reload] = /^zh/i.test(lang) ? ['载入时间较长，请检查网络','重新加载']
+            : /^ja/i.test(lang) ? ['接続を確認してください','再読み込み'] : ['Check your connection','Reload'];
+          el.innerHTML=`<span>${message}</span><button onclick="location.reload()">${reload}</button>`;
         }
       },12000)
     </script>

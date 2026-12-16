@@ -1,3 +1,4 @@
+import { drops, shortName, translator, type Locale } from '../i18n';
 import type { MixologyRegistry } from '../registry/MixologyRegistry';
 import type { EngineState, Pour, Preset } from '../registry/types';
 
@@ -26,7 +27,7 @@ const notes: Record<string,string> = {
   coffee: '烘焙香先到，咖啡的苦韵慢慢收尾。'
 };
 
-function signature(ids: string[], name: (id: string) => string, state: EngineState) {
+function signature(ids: string[], name: (id: string) => string, state: EngineState, t: ReturnType<typeof translator>) {
   const has = (id: string) => ids.includes(id);
   if (has('chili-oil') && has('coffee')) return '咖啡负责叫醒你，辣椒油负责让你不敢再睡。';
   if (has('wasabi') && has('chili-oil')) return '山葵走鼻尖，辣椒走舌尖。今晚两位都不肯让座。';
@@ -48,24 +49,26 @@ function signature(ids: string[], name: (id: string) => string, state: EngineSta
   if (has('cacao') && has('mint-liqueur')) return '薄荷的凉意贴着可可香，像一颗刚拆开的夹心糖。';
   if (has('maraschino') && has('violette')) return '一抹紫罗兰落在樱桃香上，柠檬把尾韵收得很干净。';
   if (has('orgeat') && has('dark-rum')) return '杏仁的暖香托着黑朗姆，青柠在最后亮了一下。';
-  if (ids.length === 1) return `只选了${name(ids[0])}。这一次，就听它独奏。`;
+  if (ids.length === 1) return t('只选了{0}。这一次，就听它独奏。', name(ids[0]));
   const [a,b] = ids.map(name);
-  if (state.garnishes.has('mint')) return `薄荷先碰到鼻尖，接着才是${a}和${b}。`;
-  if (state.garnishes.has('rim-salt')) return `杯沿一点盐，衬出了${a}与${b}的反差。`;
-  if (state.mixMode === 'stir') return `吧勺绕了一圈，${a}和${b}的界线慢慢淡了。`;
-  if (state.mixMode === 'shake') return `${a}与${b}在冰凉的细泡里相遇。`;
-  return `${a}打头，${b}接过下半句。`;
+  if (state.garnishes.has('mint')) return t('薄荷先碰到鼻尖，接着才是{0}和{1}。', a, b);
+  if (state.garnishes.has('rim-salt')) return t('杯沿一点盐，衬出了{0}与{1}的反差。', a, b);
+  if (state.mixMode === 'stir') return t('吧勺绕了一圈，{0}和{1}的界线慢慢淡了。', a, b);
+  if (state.mixMode === 'shake') return t('{0}与{1}在冰凉的细泡里相遇。', a, b);
+  return t('{0}打头，{1}接过下半句。', a, b);
 }
 
 // Scores describe agreement with a house recipe. A taste vector alone cannot
 // establish which ingredients, preparation or serving style were used.
-export function assess(registry: MixologyRegistry, state: EngineState): Assessment {
+export function assess(registry: MixologyRegistry, state: EngineState, locale: Locale = 'zh-CN'): Assessment {
+  const t = translator(locale);
+  const sep = locale === 'en' ? ', ' : '、';
   const actual = proportions([...state.pours, ...state.shakerPours]);
   const ids = [...actual.keys()].sort((a,b) => actual.get(b)! - actual.get(a)!);
-  const name = (id: string) => registry.getIngredient(id)!.name.split(' ')[0];
-  const note = signature(ids, name, state);
+  const name = (id: string) => shortName(t(registry.getIngredient(id)!.name));
+  const note = t(signature(ids, name, state, t));
   const original = (advice: string, label = '自由创作') : Assessment =>
-    ({ kind: ids.length === 1 ? 'single' : 'original', name:'', score:null, label, note, advice });
+    ({ kind: ids.length === 1 ? 'single' : 'original', name:'', score:null, label:t(label), note, advice:t(advice) });
   if (ids.some(id => id === 'chili-oil' || id === 'wasabi')) {
     return original('这杯有自己的脾气，暂时没有相近的经典酒谱。想留住基酒香气，下次可以少放一点辛香料。','创意特调 · 辛香');
   }
@@ -103,20 +106,23 @@ export function assess(registry: MixologyRegistry, state: EngineState): Assessme
   const reference = proportions(recipe.pours);
   const tips: string[] = [];
   let penalty = 0;
-  if (missing.length) tips.push(`还缺${missing.map(name).join('、')}`);
-  if (extra.length) tips.push(`多了${extra.map(name).join('、')}`);
+  if (missing.length) tips.push(t('还缺{0}', missing.map(name).join(sep)));
+  if (extra.length) tips.push(t('多了{0}', extra.map(name).join(sep)));
   if (overlap < 1-1e-6) {
     const [id] = [...reference.keys()].sort((a,b) => (actual.get(b) ?? 0)-reference.get(b)! - ((actual.get(a) ?? 0)-reference.get(a)!));
     if ((actual.get(id) ?? 0) > reference.get(id)! + .005) {
-      tips.push(`${name(id)}占 ${Math.round(actual.get(id)!*100)}%，本店配方为 ${Math.round(reference.get(id)!*100)}%`);
+      tips.push(t('{0}占 {1}%，本店配方为 {2}%', name(id), Math.round(actual.get(id)!*100), Math.round(reference.get(id)!*100)));
     }
-    tips.push(`参考用量为${recipe.pours.map(p => name(p.id)+' '+p.ml+(registry.getIngredient(p.id)?.measure === 'dash' ? ' 滴' : ' ml')).join('、')}`);
+    tips.push(t('参考用量为{0}', recipe.pours.map(p => {
+      const amount = registry.getIngredient(p.id)?.measure === 'dash' ? drops(locale, p.ml) : `${p.ml} ml`;
+      return `${name(p.id)} ${amount}`;
+    }).join(sep)));
   }
   const last = state.actions.at(-1);
   const prepared = recipe.mixMode === 'shake' ? state.actions.length === 1 && last?.type === 'shaker-pour'
     : recipe.mixMode === 'stir' ? last?.type === 'stir' && state.mixMode === 'stir' : state.mixMode === 'build';
   if (!prepared) {
-    tips.push(recipe.mixMode === 'shake' ? '建议把全部原料一起摇和后滤入杯中' : `建议用${modes[recipe.mixMode]}法完成这杯酒`);
+    tips.push(recipe.mixMode === 'shake' ? '建议把全部原料一起摇和后滤入杯中' : t('建议用{0}法完成这杯酒', t(modes[recipe.mixMode])));
     penalty += 12;
   }
   if (prepared && recipe.mixMode === 'shake' && last?.type === 'shaker-pour' && !last.hasIce) {
@@ -124,27 +130,29 @@ export function assess(registry: MixologyRegistry, state: EngineState): Assessme
     penalty += 7;
   }
   if (state.glassType !== recipe.glass) {
-    tips.push(`出品可换${registry.getGlassware(recipe.glass).name}`);
+    tips.push(t('出品可换{0}', t(registry.getGlassware(recipe.glass).name)));
     penalty += 3;
   }
   if (state.iceType !== recipe.ice) {
-    tips.push(`本店选用${registry.iceTypes.get(recipe.ice)!.name}出品`);
+    tips.push(t('本店选用{0}出品', t(registry.iceTypes.get(recipe.ice)!.name)));
     penalty += 4;
   }
   const absent = recipe.garnish.filter(id => !state.garnishes.has(id));
   if (absent.length) {
-    tips.push(`杯沿可补上${absent.map(id => registry.garnishes.get(id)!.name).join('、')}`);
+    tips.push(t('杯沿可补上{0}', absent.map(id => t(registry.garnishes.get(id)!.name)).join(sep)));
     penalty += 3;
   }
   const surplus = [...state.garnishes].filter(id => !recipe.garnish.includes(id));
   if (surplus.length) {
-    tips.push(`本店出品会省去${surplus.map(id => registry.garnishes.get(id)!.name).join('、')}`);
+    tips.push(t('本店出品会省去{0}', surplus.map(id => t(registry.garnishes.get(id)!.name)).join(sep)));
     penalty += 3;
   }
   const exact = overlap > 1-1e-6 && !extra.length && !missing.length;
   const score = Math.max(0, Math.min(exact ? 100 : 96, Math.round(100*best.rank)) - penalty);
   const kind = exact && !penalty ? 'classic' : 'variation';
-  const label = `${kind === 'classic' ? '经典复刻' : '接近'} · ${classic.name} · ${score}%`;
-  const advice = tips.length ? tips.join('。')+'。' : '用量比例、手法和出品都与本店酒谱一致。';
-  return {kind, name:classic.name, score, label, note, advice};
+  const label = `${t(kind === 'classic' ? '经典复刻' : '接近')} · ${t(classic.name)} · ${score}%`;
+  const advice = tips.length
+    ? locale === 'en' ? tips.map(tip => t(tip)).join('. ')+'.' : tips.map(tip => t(tip)).join('。')+'。'
+    : t('用量比例、手法和出品都与本店酒谱一致。');
+  return {kind, name:t(classic.name), score, label, note, advice};
 }

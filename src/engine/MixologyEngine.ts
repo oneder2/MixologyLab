@@ -1,3 +1,4 @@
+import { translator, type Locale } from '../i18n';
 import { encodeLayout, decodeLayout, movable, validPlacement } from './garnishLayout';
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { assess } from './assessment';
@@ -502,7 +503,7 @@ export class MixologyEngine {
     this.state.garnishes = new Set(preset.garnish);
     this.clearLayout();
     this.state.techniqueDone = true;
-    this.state.customTitle = preset.id === 'dark-abyss' ? preset.label : '';
+    this.state.customTitle = '';
     this.state.creatorName = '';
     this.emit('PRESET_APPLIED', { preset });
     return true;
@@ -757,11 +758,12 @@ export class MixologyEngine {
     return rgbToHex(r, g, b);
   }
 
-  analyze(): AnalysisResult | null {
+  analyze(locale: Locale = 'zh-CN'): AnalysisResult | null {
+    const t = translator(locale);
     const snapshot = this.getSnapshot();
     if (!snapshot.totalVol) return null;
 
-    const verdict = assess(this.registry, this.state);
+    const verdict = assess(this.registry, this.state, locale);
     const context = {
       totalVolume: snapshot.totalVol,
       abv: snapshot.abv,
@@ -774,7 +776,7 @@ export class MixologyEngine {
 
     const groups = new Map<string, { name: string; color: string; ml: number }>();
     snapshot.items.forEach(({ id, ml, ing }) => {
-      const current = groups.get(id) ?? { name: ing.name, color: ing.color, ml: 0 };
+      const current = groups.get(id) ?? { name: t(ing.name), color: ing.color, ml: 0 };
       current.ml = Number((current.ml + ml).toFixed(1));
       groups.set(id, current);
     });
@@ -793,9 +795,16 @@ export class MixologyEngine {
       .map((id) => this.registry.garnishes.get(id)?.name)
       .filter((name): name is string => Boolean(name));
 
-    const rawTitle = snapshot.customTitle
-      ? `《${snapshot.customTitle.replace(/[《》]/g, '')}》`
-      : (verdict.kind === 'classic' ? `《${verdict.name}》` : rule?.title ?? this.generateTitle(snapshot));
+    // The unscored house special also needs a localized default, never a saved user title.
+    const special = this.registry.presets.get('dark-abyss');
+    const houseTitle = special && special.mixMode === snapshot.mixMode &&
+      special.pours.length === snapshot.pours.length &&
+      special.pours.every(({ id, ml }, i) => snapshot.pours[i].id === id && snapshot.pours[i].ml === ml)
+      ? t(special.label) : '';
+    const named = snapshot.customTitle || (verdict.kind === 'classic' ? verdict.name : houseTitle);
+    const rawTitle = named
+      ? (locale === 'zh-CN' ? `《${named.replace(/[《》]/g, '')}》` : named)
+      : t(rule?.title ?? this.generateTitle(snapshot));
 
     const matched = verdict.score !== null;
     const subtitle = verdict.label;
@@ -811,32 +820,33 @@ export class MixologyEngine {
     const createdAt = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(hour)}:${pad(now.getMinutes())}`;
 
     return {
+      locale,
       ticketId: `#NO.${Math.floor(1000 + Math.random() * 9000)}`,
       title: rawTitle,
-      badgeText: matched ? '本店酒谱复刻度' : rule?.badge ?? '调酒师手记',
+      badgeText: t(matched ? '本店酒谱复刻度' : rule?.badge ?? '调酒师手记'),
       similarText: subtitle,
       matchSubtitle: subtitle,
       bestMatchName: verdict.name,
       similarityPct: verdict.score,
-      commentary,
+      commentary: t(commentary),
       humanNote: verdict.note,
-      moodTag: this.generateMoodTag(snapshot),
-      seatLabel: `${timeVibe} · 吧台第 0${seatNum} 席`,
+      moodTag: t(this.generateMoodTag(snapshot)),
+      seatLabel: t('{0} · 吧台第 0{1} 席', t(timeVibe), seatNum),
       abv: `${snapshot.abv.toFixed(1)}% ABV`,
       totalVol: snapshot.totalVol,
       avgFlavor: snapshot.avgFlavor,
       recipeSummary: sortedRecipe,
       shareCode: this.exportRecipeCode(),
-      glassName,
-      glassPatternName,
-      iceName,
+      glassName: t(glassName),
+      glassPatternName: t(glassPatternName),
+      iceName: t(iceName),
       iceTempered: snapshot.iceTempered >= 0.3,
       mixMode: snapshot.mixMode,
-      mixModeName: MODE_NAMES[snapshot.mixMode],
-      garnishNames,
+      mixModeName: t(MODE_NAMES[snapshot.mixMode]),
+      garnishNames: garnishNames.map(name => t(name)),
       dominantColor: this.computeDominantColor(),
-      strengthTag: this.getStrengthTag(snapshot.abv),
-      flavorTag: this.getFlavorTag(snapshot.avgFlavor),
+      strengthTag: t(this.getStrengthTag(snapshot.abv)),
+      flavorTag: t(this.getFlavorTag(snapshot.avgFlavor)),
       creatorName: snapshot.creatorName,
       createdAt
     };

@@ -1,3 +1,4 @@
+import { translator, shortName, type Locale } from '../i18n';
 import type { AnalysisResult, FlavorVector, PosterTheme } from '../registry/types';
 
 export interface PosterOutput {
@@ -185,9 +186,9 @@ function conciseSimilarLine(analysis: AnalysisResult): string {
 function conciseRecipeLine(analysis: AnalysisResult): string {
   const names = analysis.recipeSummary
     .slice(0, 3)
-    .map((item) => item.name.split(' ')[0]);
+    .map((item) => shortName(item.name));
   const abvVal = parseAbv(analysis.abv);
-  const abvTag = abvVal > 0 ? analysis.abv : '无醇';
+  const abvTag = abvVal > 0 ? analysis.abv : translator(analysis.locale)('无醇');
   return `${abvTag}  ·  ${names.join(' / ')}`;
 }
 
@@ -216,7 +217,8 @@ function drawBrandMark(ctx: CanvasRenderingContext2D, x: number, y: number, size
 }
 
 export class PosterGenerator {
-  static buildRadarSVG(values: FlavorVector, size = 160, dark = true): string {
+  static buildRadarSVG(values: FlavorVector, size = 160, dark = true, locale: Locale = 'zh-CN'): string {
+    const t = translator(locale);
     const cx = size / 2;
     const cy = size / 2 + 2;
     const radius = size * 0.32;
@@ -234,9 +236,9 @@ export class PosterGenerator {
       : '';
     const text = labels.map((label, idx) => {
       const angle = -Math.PI / 2 + (idx * Math.PI * 2) / 5;
-      return `<text x="${(cx + Math.cos(angle) * (radius + 14)).toFixed(1)}" y="${(cy + Math.sin(angle) * (radius + 14)).toFixed(1)}" fill="${dark ? '#a1a1aa' : '#52525b'}" font-size="9" text-anchor="middle" dominant-baseline="middle">${label}</text>`;
+      return `<text x="${(cx + Math.cos(angle) * (radius + 14)).toFixed(1)}" y="${(cy + Math.sin(angle) * (radius + 14)).toFixed(1)}" fill="${dark ? '#a1a1aa' : '#52525b'}" font-size="9" text-anchor="middle" dominant-baseline="middle">${t(label)}</text>`;
     }).join('');
-    return `<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%" role="img" aria-label="风味轮廓">${grid}${dataPoly}${text}</svg>`;
+    return `<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%" role="img" aria-label="${t('风味轮廓')}">${grid}${dataPoly}${text}</svg>`;
   }
 
   static decodeImage(src: string): Promise<HTMLImageElement | undefined> {
@@ -296,7 +298,7 @@ export class PosterGenerator {
           ctx.fillStyle = theme==='receipt' ? '#573f25' : '#f1d299';
           ctx.textAlign = 'center';
           ctx.font = '600 23px system-ui, sans-serif';
-          ctx.fillText('扫 码 复 刻',925,1756);
+          ctx.fillText(translator(analysis.locale)('扫 码 复 刻'),925,1756,188);
           ctx.restore();
         }
         canvas.toBlob((blob) => {
@@ -439,7 +441,7 @@ export class PosterGenerator {
       : `${analysis.glassName}  ·  ${analysis.mixModeName}`;
     ctx.fillStyle = palette.textMuted;
     ctx.font = '600 22px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(footerRight, leftX, 1526);
+    ctx.fillText(footerRight, leftX, 1526, w - leftX - 300);
 
 
   }
@@ -529,7 +531,7 @@ export class PosterGenerator {
 
     ctx.fillStyle = palette.textMuted;
     ctx.font = '600 22px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText(conciseRecipeLine(analysis), leftX + 66, 1532);
+    ctx.fillText(conciseRecipeLine(analysis), leftX + 66, 1532, w - leftX - 360);
 
 
   }
@@ -657,7 +659,7 @@ export class PosterGenerator {
 
     ctx.fillStyle = palette.accentBright;
     ctx.font = '600 22px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText('今夜限定 · 凭票复刻', w - 52, barY + 62);
+    ctx.fillText(translator(analysis.locale)('今夜限定 · 凭票复刻'), w - 52, barY + 62);
     ctx.textAlign = 'left';
   }
 
@@ -710,7 +712,7 @@ export class PosterGenerator {
     ctx.font = '700 15px "Geist Mono", ui-monospace, monospace';
     ctx.fillText(analysis.abv.replace(' ABV', ''), 0, 10);
     ctx.font = '700 15px "Manrope", "PingFang SC", system-ui, sans-serif';
-    ctx.fillText('已出杯', 0, 32);
+    ctx.fillText(translator(analysis.locale)('已出杯'), 0, 32);
     ctx.restore();
     ctx.textAlign = 'left';
   }
@@ -728,11 +730,11 @@ export class PosterGenerator {
     let split = chars.length;
     if (maxLines > 1 && ctx.measureText(text).width > maxWidth) {
       const middle = chars.length / 2;
-      const breaks = chars.map((c,i) => /[。！？；，、]/.test(c) ? i+1 : 0)
+      const breaks = chars.map((c,i) => /[。！？；，、 ]/.test(c) ? i+1 : 0)
         .filter(i => i > middle * 0.5 && i < middle * 1.5);
       split = breaks.sort((a,b) => Math.abs(a-middle)-Math.abs(b-middle))[0] ?? Math.ceil(middle);
     }
-    ctx.fillText(chars.slice(0,split).join(''), x, y, maxWidth);
+    ctx.fillText(chars.slice(0,split).join('').trimEnd(), x, y, maxWidth);
     if (split < chars.length) ctx.fillText(chars.slice(split).join(''), x, y + lineHeight, maxWidth);
   }
 }

@@ -1,3 +1,5 @@
+import { drops, shortName, translator } from '../i18n';
+import { bindLanguage, browserLocale, initialPreference } from './language';
 import { DEFAULT_GLASS_PATTERN } from '../registry/types';
 import { openSaveSheet, saveSheet } from './savePoster';
 import { flavorChart, recipeMenu } from './tasting';
@@ -93,6 +95,10 @@ export class MixologyUI {
   private readonly copyTimers = new WeakMap<HTMLElement, number>();
   private lastCopyAnnouncement = '';
 
+  private readonly preference = initialPreference();
+  private locale = browserLocale(this.preference);
+  private t = translator(this.locale);
+
   constructor(
     private readonly root: HTMLElement,
     private readonly registry: MixologyRegistry,
@@ -101,6 +107,15 @@ export class MixologyUI {
   ) {
     this.boundMotionHandler = (e) => this.onDeviceMotion(e);
     this.renderShell();
+    bindLanguage(this.root, this.preference, locale => {
+      this.locale = locale;
+      this.t = translator(locale);
+      this.root.querySelector('.recipe-menu')!.innerHTML = recipeMenu(this.registry, locale);
+      this.root.querySelector('#toast')!.classList.remove('visible');
+      this.root.querySelector('#zoom-txt')!.textContent = this.t(this.renderer?.isCloseUpZoom ? '全景' : '特写');
+      this.update(this.engine.getSnapshot());
+    });
+    this.root.querySelector('.recipe-menu')!.innerHTML = recipeMenu(this.registry, this.locale);
     this.setupDialogFallbacks();
     this.setupCopyCommands();
     this.setupProfileCardTilt();
@@ -159,6 +174,18 @@ export class MixologyUI {
           <nav id="step-dots" class="step-dots" aria-label="调酒工序" hidden></nav>
 
           <div class="top-actions">
+            <label class="air-btn language-picker">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4">
+                <circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.6" ry="8"/><path d="M2 10h16"/>
+              </svg>
+              <span id="language-code" aria-hidden="true"></span>
+              <select id="language" aria-label="语言">
+                <option value="">跟随浏览器</option>
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="en" lang="en">English</option>
+                <option value="ja" lang="ja">日本語</option>
+              </select>
+            </label>
             <button id="zoom-toggle" class="air-btn" type="button" aria-pressed="false" title="切换吧台全景与酒杯特写" hidden>
               <span id="zoom-icon">${ICONS.zoomIn}</span>
               <span class="btn-txt" id="zoom-txt">特写</span>
@@ -330,7 +357,7 @@ export class MixologyUI {
           <form method="dialog"><button class="modal-close" aria-label="关闭酒谱">${ICONS.close}</button></form>
           <h2 class="title-2" id="menu-title">灵感酒谱</h2>
           <p class="caption-4 modal-desc">选一杯带到吧台，继续加料或直接装饰。</p>
-          <div class="recipe-menu">${recipeMenu(this.registry)}</div>
+          <div class="recipe-menu"></div>
         </div>
       </dialog>
       <dialog class="modal-dialog" id="qr-dialog" closedby="any" aria-label="扫码复刻">
@@ -429,7 +456,7 @@ export class MixologyUI {
     window.clearTimeout(this.copyTimers.get(button));
     button.removeAttribute('data-copied');
     button.removeAttribute('data-failed');
-    let message = ok ? '已复制' : '复制失败';
+    let message = ok ? this.t('已复制') : this.t('复制失败');
     if (message === this.lastCopyAnnouncement) message += '\u00A0';
     this.lastCopyAnnouncement = message;
 
@@ -456,7 +483,7 @@ export class MixologyUI {
     const pauseFraming = () => {
       if (this.view !== 'reveal') return;
       this.setRevealRotateState(false);
-      this.root.querySelector('#vf-status-pill')!.textContent = '取景微调中 · 满意后点击拍下此刻';
+      this.root.querySelector('#vf-status-pill')!.textContent = this.t('取景微调中 · 满意后点击拍下此刻');
     };
     const canvas = this.root.querySelector('#canvas-container')!;
     canvas.addEventListener('wheel', pauseFraming, { passive:true });
@@ -514,13 +541,13 @@ export class MixologyUI {
         button.setAttribute('aria-pressed', String(closeUp));
         const txt = this.root.querySelector('#zoom-txt');
         const icon = this.root.querySelector('#zoom-icon');
-        if (txt) txt.textContent = closeUp ? '全景' : '特写';
+        if (txt) txt.textContent = closeUp ? this.t('全景') : this.t('特写');
         if (icon) icon.innerHTML = closeUp ? ICONS.zoomOut : ICONS.zoomIn;
       } else if (button.id === 'music-toggle') {
         const on = this.sound.toggleMusic();
         button.classList.toggle('active', on);
         button.setAttribute('aria-pressed', String(on));
-        this.toast(on ? '蓝调背景音乐已开启' : '蓝调背景音乐已暂停');
+        this.toast(on ? this.t('蓝调背景音乐已开启') : this.t('蓝调背景音乐已暂停'));
       } else if (button.id === 'sound-toggle') {
         const on = this.sound.toggle();
         button.classList.toggle('active', on);
@@ -540,7 +567,7 @@ export class MixologyUI {
           button.disabled = true;
           void this.shootCustomPhotoAndOpenDelivery().catch(() => {
             this.renderer?.setPosterOpen(false);
-            this.toast('拍摄未完成，请再试一次');
+            this.toast(this.t('拍摄未完成，请再试一次'));
           }).finally(() => { button.disabled = false; });
         }
       } else if (button.id === 'reveal-open-delivery-btn') {
@@ -560,7 +587,7 @@ export class MixologyUI {
       } else if (button.dataset.stepNav) {
         const step = button.dataset.stepNav as CraftStep;
         if (step === 'garnish' && !this.engine.getTotalVolume() && !this.engine.getShakerVolume()) {
-          this.toast('请先倒入至少一种酒液原料');
+          this.toast(this.t('请先倒入至少一种酒液原料'));
           this.engine.setCraftStep('pour');
           return;
         }
@@ -582,7 +609,7 @@ export class MixologyUI {
       } else if (button.id === 'fan-temper-btn') {
         const level = this.engine.temperIce(0.34);
         this.sound.playFanWhoosh();
-        if (level >= 1) this.toast('醒冰完成，杯壁凝起薄霜');
+        if (level >= 1) this.toast(this.t('醒冰完成，杯壁凝起薄霜'));
       } else if (button.dataset.vesselMode) {
         const mode = button.dataset.vesselMode as 'glass' | 'shaker';
         this.engine.setVesselMode(mode);
@@ -594,11 +621,11 @@ export class MixologyUI {
         void this.toggleGyroscope();
       } else if (button.id === 'quick-stir-btn') {
         if (!this.engine.getTotalVolume()) {
-          this.toast('请先倒入酒液再搅拌');
+          this.toast(this.t('请先倒入酒液再搅拌'));
         } else {
           this.engine.stirGlass();
           this.sound.playStir();
-          this.toast('吧勺已将当前酒液顺滑调匀，可继续叠加分层');
+          this.toast(this.t('吧勺已将当前酒液顺滑调匀，可继续叠加分层'));
         }
       } else if (button.dataset.stepMl) {
         this.engine.setPourStepMl(Number(button.dataset.stepMl));
@@ -607,18 +634,18 @@ export class MixologyUI {
       } else if (button.dataset.ingredient) {
         const result = this.engine.addPour(button.dataset.ingredient);
         if (!result.ok) {
-          this.toast('杯内容量已达上限 300 ml');
+          this.toast(this.t('杯内容量已达上限 300 ml'));
         } else if (result.carbonatedShakerWarning) {
-          this.toast('气泡饮品进雪克壶易喷气消泡，建议先摇基酒再吧勺引流加气泡');
+          this.toast(this.t('气泡饮品进雪克壶易喷气消泡，建议先摇基酒再吧勺引流加气泡'));
         }
       } else if (button.id === 'hud-undo-btn') {
         const undone = this.engine.undoLastAction();
-        if (undone) this.toast(`已撤销 ${undone.label}`);
+        if (undone) this.toast(`${this.t('已撤销')} ${this.t(undone.label)}`);
       } else if (button.dataset.garnish) {
         this.engine.toggleGarnish(button.dataset.garnish);
         this.sound.playGarnish();
         if (!button.dataset.garnish.startsWith('rim-') && this.engine.getSnapshot().garnishes.has(button.dataset.garnish as GarnishKind)) {
-          this.toast('拖动杯上的装饰调整位置，拖动杯身旋转');
+          this.toast(this.t('拖动杯上的装饰调整位置，拖动杯身旋转'));
         }
       } else if (button.dataset.posterTheme) {
         const theme = button.dataset.posterTheme as PosterTheme;
@@ -630,18 +657,18 @@ export class MixologyUI {
         const {shareCode,title} = this.lastAnalysis;
         void import('../poster/recipeQR').then(({drawRecipeQR})=>{
           const art = drawRecipeQR(buildShareUrl(shareCode),720);
-          if(!art) return this.toast('配方过长，请复制链接分享');
+          if(!art) return this.toast(this.t('配方过长，请复制链接分享'));
           this.root.querySelector('#qr-art')!.replaceChildren(art);
           this.root.querySelector('#qr-caption')!.textContent = title;
           this.root.querySelector<HTMLDialogElement>('#qr-dialog')!.showModal();
-        }).catch(()=>this.toast('复刻码未能加载，请复制链接分享'));
+        }).catch(()=>this.toast(this.t('复刻码未能加载，请复制链接分享')));
       } else if (button.id === 'download-poster-btn') {
         if (this.lastPoster) {
           if (navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse), (max-width: 720px)').matches) {
-            openSaveSheet(this.root, this.lastPoster);
+            openSaveSheet(this.root, this.lastPoster, this.locale);
           } else {
             PosterGenerator.downloadDataUrl(this.lastPoster.dataUrl, this.lastPoster.filename);
-            this.toast('已请求下载 PNG，可在浏览器下载记录中查看');
+            this.toast(this.t('已请求下载 PNG，可在浏览器下载记录中查看'));
           }
         }
       } else if (button.id === 'native-share-btn') {
@@ -665,7 +692,7 @@ export class MixologyUI {
     if (btn) {
       btn.setAttribute('aria-pressed', String(rotating));
       btn.classList.toggle('active', rotating);
-      btn.textContent = rotating ? '暂停旋转' : '继续旋转';
+      btn.textContent = rotating ? this.t('暂停旋转') : this.t('继续旋转');
     }
   }
 
@@ -696,7 +723,7 @@ export class MixologyUI {
 
   private startHoldShake(): void {
     if (this.engine.getShakerVolume() <= 0) {
-      this.toast('请先往雪克壶中加入原料');
+      this.toast(this.t('请先往雪克壶中加入原料'));
       return;
     }
     if (this.shakeHolding) return;
@@ -722,7 +749,7 @@ export class MixologyUI {
     if (!this.shakeHolding) return;
     this.shakeHolding = false;
     const label = this.root.querySelector('#shake-hold-label');
-    if (label && this.shakeProgress>0) label.textContent = '继续长按 · '+this.shakeProgress+'%';
+    if (label && this.shakeProgress>0) label.textContent = this.t('继续长按 · ')+this.shakeProgress+'%';
     window.clearInterval(this.shakeTickTimer);
     this.renderer?.setShakingActive(false);
   }
@@ -730,7 +757,7 @@ export class MixologyUI {
   private async toggleGyroscope(): Promise<void> {
     if (this.gyroEnabled) {
       this.stopGyroscope();
-      this.toast('已关闭陀螺仪摇晃');
+      this.toast(this.t('已关闭陀螺仪摇晃'));
       this.update(this.engine.getSnapshot());
       return;
     }
@@ -740,7 +767,7 @@ export class MixologyUI {
     }) | undefined;
 
     if (!DM) {
-      this.toast('当前设备不支持陀螺仪，请使用长按摇晃');
+      this.toast(this.t('当前设备不支持陀螺仪，请使用长按摇晃'));
       return;
     }
 
@@ -748,18 +775,18 @@ export class MixologyUI {
       try {
         const res = await DM.requestPermission();
         if (res !== 'granted') {
-          this.toast('未授权运动传感器，可继续长按摇晃');
+          this.toast(this.t('未授权运动传感器，可继续长按摇晃'));
           return;
         }
       } catch {
-        this.toast('传感器授权失败，请使用长按摇晃');
+        this.toast(this.t('传感器授权失败，请使用长按摇晃'));
         return;
       }
     }
 
     this.gyroEnabled = true;
     window.addEventListener('devicemotion', this.boundMotionHandler);
-    this.toast('晃动手机即可摇晃雪克壶');
+    this.toast(this.t('晃动手机即可摇晃雪克壶'));
     this.update(this.engine.getSnapshot());
   }
 
@@ -796,14 +823,14 @@ export class MixologyUI {
     const fill = this.root.querySelector<HTMLElement>('#shake-progress-fill');
     const label = this.root.querySelector<HTMLElement>('#shake-hold-label');
     if (fill) fill.style.transform = `scaleX(${this.shakeProgress / 100})`;
-    if (label) label.textContent = this.shakeProgress >= 100 ? '摇和完成 · 滤冰回杯' : `持续摇晃中 ${this.shakeProgress}%`;
+    if (label) label.textContent = this.shakeProgress >= 100 ? this.t('摇和完成 · 滤冰回杯') : `${this.t('持续摇晃中')} ${this.shakeProgress}%`;
 
     if (this.shakeProgress >= 100) {
       this.stopHoldShake();
       this.stopGyroscope();
       this.shakeProgress = 0;
       this.engine.pourShakerIntoGlass(true);
-      this.toast('摇和起泡完成，已滤冰倒入杯中');
+      this.toast(this.t('摇和起泡完成，已滤冰倒入杯中'));
     }
   }
 
@@ -830,7 +857,7 @@ export class MixologyUI {
       if (snap.vesselMode === 'shaker' && snap.shakerVol > 0) {
         this.engine.pourShakerIntoGlass(true);
       } else if (!snap.totalVol) {
-        this.toast('请先倒入至少一种酒液或原料');
+        this.toast(this.t('请先倒入至少一种酒液或原料'));
         return;
       }
       this.engine.setCraftStep('garnish');
@@ -841,9 +868,9 @@ export class MixologyUI {
 
   private async startGrandReveal(skipDelay: boolean): Promise<void> {
     if (!skipDelay && this.renderer) this.engine.setServingView(this.renderer.getServingView());
-    const analysis = this.engine.analyze();
+    const analysis = this.engine.analyze(this.locale);
     if (!analysis) {
-      this.toast('杯内暂无酒液，请先注入原料');
+      this.toast(this.t('杯内暂无酒液，请先注入原料'));
       return;
     }
     this.stopGyroscope();
@@ -862,7 +889,7 @@ export class MixologyUI {
       return;
     }
 
-    this.populateRevealMeta(analysis, '拖动构图 · 缩放取景');
+    this.populateRevealMeta(analysis, this.t('拖动构图 · 缩放取景'));
     this.renderer?.setDrinkVisible(true, false);
     const rotate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.renderer?.setRevealMode(true, rotate);
@@ -891,7 +918,7 @@ export class MixologyUI {
 
     // Capture EXACT live camera perspective & glass rotation in full 9:16 cinema ratio
     this.engine.setServingView(this.renderer.getServingView());
-    this.lastAnalysis = this.engine.analyze()!;
+    this.lastAnalysis = this.engine.analyze(this.locale)!;
     this.renderDeliveryMeta(this.lastAnalysis);
     this.lastSnapshot = this.renderer.captureLiveSnapshot(900, 1600);
     this.clearPosterCache();
@@ -899,14 +926,14 @@ export class MixologyUI {
     await this.refreshPosterImage();
 
     this.goToView('delivery');
-    this.toast('已采用你拍摄的视角生成画报');
+    this.toast(this.t('已采用你拍摄的视角生成画报'));
   }
 
   private openPhotoStudioMode(autoRotate: boolean): void {
     if (this.lastAnalysis) {
       this.populateRevealMeta(
         this.lastAnalysis,
-        autoRotate ? '自动赏杯中 · 拖动可调整构图并拍摄' : '自由取景模式 · 调好角度后点击拍下此刻'
+        autoRotate ? this.t('自动赏杯中 · 拖动可调整构图并拍摄') : this.t('自由取景模式 · 调好角度后点击拍下此刻')
       );
     }
     this.renderer?.setDrinkVisible(true, false);
@@ -1033,7 +1060,7 @@ export class MixologyUI {
       if (img) {
         img.src = cached.dataUrl;
         img.classList.add('loaded');
-        img.alt = `${this.lastAnalysis.title} 成品高清画报`;
+        img.alt = `${this.lastAnalysis.title} ${this.t('成品高清画报')}`;
       }
       return;
     }
@@ -1067,7 +1094,7 @@ export class MixologyUI {
       poster = await getOrRenderTheme(requestedTheme);
     } catch {
       this.posterInflight.delete(requestedTheme);
-      this.toast('画报生成失败，请切换样式或重新拍摄');
+      this.toast(this.t('画报生成失败，请切换样式或重新拍摄'));
       return;
     }
     if (this.posterCache.get(requestedTheme) !== poster) return;
@@ -1079,7 +1106,7 @@ export class MixologyUI {
         img.onload = () => img.classList.add('loaded');
         img.src = poster.dataUrl;
         if (img.complete) img.classList.add('loaded');
-        img.alt = `${this.lastAnalysis.title} 成品高清画报`;
+        img.alt = `${this.lastAnalysis.title} ${this.t('成品高清画报')}`;
       }
     }
 
@@ -1088,7 +1115,8 @@ export class MixologyUI {
   private async handleNativeShare(): Promise<void> {
     if (!this.lastAnalysis || !this.lastPoster) return;
     const shareUrl = buildShareUrl(this.lastAnalysis.shareCode);
-    const shareText = `我在 Mixology Bar 调了一杯${this.lastAnalysis.title}（${this.lastAnalysis.matchSubtitle}），点开链接上吧台试喝或复刻：`;
+    const shareText = this.t('我在 Mixology Bar 调了一杯{0}（{1}），点开链接上吧台试喝或复刻：',
+      this.lastAnalysis.title, this.lastAnalysis.matchSubtitle);
     const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
 
     try {
@@ -1111,9 +1139,9 @@ export class MixologyUI {
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(fullCopy);
       else legacyCopy(fullCopy);
-      this.toast('已复制分享文案与直达链接');
+      this.toast(this.t('已复制分享文案与直达链接'));
     } catch {
-      this.toast('可长按图片存图，或点击下方按钮复制链接');
+      this.toast(this.t('可长按图片存图，或点击下方按钮复制链接'));
     }
   }
 
@@ -1131,7 +1159,7 @@ export class MixologyUI {
     if (!dialog || !input) return;
     const rawValue = input.value.trim();
     if (!rawValue) {
-      this.toast('请先粘贴酒谱码或分享链接');
+      this.toast(this.t('请先粘贴酒谱码或分享链接'));
       return;
     }
     let candidate = rawValue;
@@ -1144,7 +1172,7 @@ export class MixologyUI {
     } catch { /* ignore */ }
 
     if (this.openSharedRecipe(candidate)) dialog.close();
-    else this.toast('酒谱码无效，请确认粘贴完整');
+    else this.toast(this.t('酒谱码无效，请确认粘贴完整'));
   }
 
   private openSharedRecipe(code: string) {
@@ -1155,7 +1183,7 @@ export class MixologyUI {
     this.renderer?.setDrinkVisible(true, false);
     this.renderer?.resetCamera(true);
     this.goToView('start');
-    this.toast('已按原配方还原好友特调');
+    this.toast(this.t('已按原配方还原好友特调'));
     return true;
   }
 
@@ -1209,7 +1237,7 @@ export class MixologyUI {
       const close = this.renderer?.isCloseUpZoom ?? false;
       zoomBtn.classList.toggle('active',close);
       zoomBtn.setAttribute('aria-pressed',String(close));
-      this.root.querySelector('#zoom-txt')!.textContent = close ? '全景' : '特写';
+      this.root.querySelector('#zoom-txt')!.textContent = close ? this.t('全景') : this.t('特写');
       this.root.querySelector('#zoom-icon')!.innerHTML = close ? ICONS.zoomOut : ICONS.zoomIn;
     }
 
@@ -1243,13 +1271,13 @@ export class MixologyUI {
         const batch = snapshot.actions.at(-1);
         if (batch?.type === 'shaker-pour') this.renderer?.triggerShakerPourBack(color, batch.pours.reduce((v,p) => v+p.ml,0));
         if (payload?.hasEgg) {
-          this.toast(payload.dryShake ? '无冰干摇激发蛋白绵密云顶泡沫' : '蛋清摇和充分起泡，丝绒奶盖已成型');
+          this.toast(payload.dryShake ? this.t('无冰干摇激发蛋白绵密云顶泡沫') : this.t('蛋清摇和充分起泡，丝绒奶盖已成型'));
         } else if (payload?.hasEspresso) {
-          this.toast('浓缩咖啡油脂乳化，绵密焦糖 Crema 已成型');
+          this.toast(this.t('浓缩咖啡油脂乳化，绵密焦糖 Crema 已成型'));
         } else if (payload?.hasPineapple) {
-          this.toast('菠萝汁充气摇和，绵密热带泡沫已入杯');
+          this.toast(this.t('菠萝汁充气摇和，绵密热带泡沫已入杯'));
         } else if (payload?.hasCarbonated) {
-          this.toast('气泡摇晃释放气体并轻度消泡，已滤冰入杯');
+          this.toast(this.t('气泡摇晃释放气体并轻度消泡，已滤冰入杯'));
         }
       } else {
         this.renderer?.setVesselMode('glass');
@@ -1275,8 +1303,8 @@ export class MixologyUI {
   private update(snapshot: EngineSnapshot): void {
     const normalStart = this.root.querySelector<HTMLElement>('#normal-start-card')!;
     const sharedStart = this.root.querySelector<HTMLElement>('#shared-start-card')!;
-    const analysis = snapshot.totalVol > 0 && !snapshot.shakerVol ? this.engine.analyze() : null;
-    const chart = flavorChart(snapshot);
+    const analysis = snapshot.totalVol > 0 && !snapshot.shakerVol ? this.engine.analyze(this.locale) : null;
+    const chart = flavorChart(snapshot, this.locale);
     if (snapshot.totalVol || snapshot.shakerVol) {
       const parts = new Map<string, number>();
       for (const part of [...snapshot.items, ...snapshot.shakerItems]) {
@@ -1284,14 +1312,14 @@ export class MixologyUI {
       }
       const list = [...parts].map(([id, ml]) => {
         const item = this.registry.getIngredient(id)!;
-        return `<li>${escapeHtml(item.name)} <b>${ml}${item.measure === 'dash' ? ' 滴' : ' ml'}</b></li>`;
+        return `<li>${escapeHtml(this.t(item.name))} <b>${item.measure === 'dash' ? drops(this.locale, ml) : ml + ' ml'}</b></li>`;
       }).join('');
       this.root.querySelector('#taste-body')!.innerHTML = `
-        <strong>${escapeHtml(analysis?.title ?? '调制中')} · ${snapshot.abv.toFixed(1)}% ABV</strong>
-        ${chart}<p>${escapeHtml(analysis?.matchSubtitle ?? '含雪克壶内的原料')}</p>
+        <strong>${escapeHtml(analysis?.title ?? this.t('调制中'))} · ${snapshot.abv.toFixed(1)}% ABV</strong>
+        ${chart}<p>${escapeHtml(analysis?.matchSubtitle ?? this.t('含雪克壶内的原料'))}</p>
         ${analysis ? `<p class="bartender-note">${escapeHtml(analysis.humanNote)}</p>` : ''}
-        ${analysis?.similarityPct != null ? '<small>复刻度依据本店酒谱的用量、手法、杯型、用冰和装饰计算。</small>' : ''}
-        <p>${escapeHtml(analysis?.commentary ?? '滤冰回杯后查看调酒师点评。')}</p>
+        ${analysis?.similarityPct != null ? `<small>${this.t('复刻度依据本店酒谱的用量、手法、杯型、用冰和装饰计算。')}</small>` : ''}
+        <p>${escapeHtml(analysis?.commentary ?? this.t('滤冰回杯后查看调酒师点评。'))}</p>
         <ul>${list}</ul>`;
     }
     if (this.isSharedArrival && snapshot.totalVol > 0) {
@@ -1319,15 +1347,15 @@ export class MixologyUI {
     this.root.querySelector('#hud-vol')!.textContent = String(combinedVol);
     this.root.querySelector('#hud-abv')!.textContent = snapshot.abv.toFixed(1);
     this.root.querySelector('#hud-match')!.textContent = snapshot.vesselMode === 'shaker'
-      ? `雪克壶 ${Math.round(snapshot.shakerVol)} ml`
-      : `${analysis?.similarityPct != null ? snapshot.liveMatchName + ' ' + analysis.similarityPct + '%' : snapshot.liveMatchName} ›`;
+      ? `${this.t('雪克壶')} ${Math.round(snapshot.shakerVol)} ml`
+      : `${analysis?.similarityPct != null ? this.t(snapshot.liveMatchName) + ' ' + analysis.similarityPct + '%' : this.t(snapshot.liveMatchName)} ›`;
     const undoBtn = this.root.querySelector<HTMLElement>('#hud-undo-btn')!;
     undoBtn.hidden = !snapshot.canUndo;
 
     const activeIdx = CRAFT_STEPS.findIndex((s) => s.id === snapshot.craftStep);
     this.root.querySelector('#step-dots')!.innerHTML = CRAFT_STEPS.map((s, idx) => `
       <button class="step-dot caption-4 ${s.id === snapshot.craftStep ? 'active' : ''} ${idx < activeIdx ? 'done' : ''}" data-step-nav="${s.id}" type="button" ${s.id === snapshot.craftStep ? 'aria-current="step"' : ''}>
-        ${s.short}
+        ${this.t(s.short)}
       </button>
     `).join('');
 
@@ -1348,15 +1376,15 @@ export class MixologyUI {
 
   private renderStudioDock(snapshot: EngineSnapshot): void {
     const meta = CRAFT_STEPS.find((s) => s.id === snapshot.craftStep) ?? CRAFT_STEPS[0];
-    this.root.querySelector('#dock-title')!.textContent = meta.short;
+    this.root.querySelector('#dock-title')!.textContent = this.t(meta.short);
 
     const body = this.root.querySelector('#dock-body')!;
     const prevBtn = this.root.querySelector<HTMLButtonElement>('#step-prev-btn')!;
     const nextBtn = this.root.querySelector<HTMLButtonElement>('#step-next-btn')!;
 
     if (snapshot.craftStep === 'glass') {
-      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>首页</span>`;
-      nextBtn.innerHTML = `<span>下一步 · 选冰</span>${ICONS.arrowRight}`;
+      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>${this.t('首页')}</span>`;
+      nextBtn.innerHTML = `<span>${this.t('下一步 · 选冰')}</span>${ICONS.arrowRight}`;
       nextBtn.disabled = false;
 
       body.innerHTML = `
@@ -1368,11 +1396,11 @@ export class MixologyUI {
               type="button"
               style="background-image:${getGlassAsset(glass.id)}"
             >
-              <strong class="title-5">${escapeHtml(glass.name)}</strong>
+              <strong class="title-5">${escapeHtml(this.t(glass.name))}</strong>
             </button>
           `).join('')}
         </div>
-        <div class="h-strip pattern-options" aria-label="杯壁纹样选择">
+        <div class="h-strip pattern-options" aria-label="${this.t('杯壁纹样选择')}">
           ${this.registry.getAllGlassPatterns().map((pat) => `
             <button
               class="visual-card chip-wide ${pat.id === snapshot.glassPattern ? 'active' : ''}"
@@ -1380,7 +1408,7 @@ export class MixologyUI {
               type="button"
               style="background-image:${getPatternAsset(pat.id)}"
             >
-              <strong class="title-5">${escapeHtml(pat.name)}</strong>
+              <strong class="title-5">${escapeHtml(this.t(pat.name))}</strong>
             </button>
           `).join('')}
         </div>
@@ -1389,13 +1417,13 @@ export class MixologyUI {
     }
 
     if (snapshot.craftStep === 'ice') {
-      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>选杯</span>`;
-      nextBtn.innerHTML = `<span>下一步 · 调酒</span>${ICONS.arrowRight}`;
+      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>${this.t('选杯')}</span>`;
+      nextBtn.innerHTML = `<span>${this.t('下一步 · 调酒')}</span>${ICONS.arrowRight}`;
       nextBtn.disabled = false;
       const temperPct = Math.round(snapshot.iceTempered * 100);
 
       body.innerHTML = `
-        <div class="h-strip" aria-label="选择冰型">
+        <div class="h-strip" aria-label="${this.t('选择冰型')}">
           ${this.registry.getAllIceTypes().map((ice) => `
             <button
               class="visual-card chip-wide ${ice.id === snapshot.iceType ? 'active' : ''}"
@@ -1403,18 +1431,18 @@ export class MixologyUI {
               type="button"
               style="background-image:${getIceAsset(ice.id)}"
             >
-              <strong class="title-5">${escapeHtml(ice.name)}</strong>
+              <strong class="title-5">${escapeHtml(this.t(ice.name))}</strong>
             </button>
           `).join('')}
         </div>
         ${snapshot.iceType !== 'none' ? `
           <div class="action-strip">
             <div class="action-strip-info">
-              <strong class="title-5">杯壁凝霜 <span class="mono">${temperPct}%</span></strong>
+              <strong class="title-5">${this.t('杯壁凝霜')} <span class="mono">${temperPct}%</span></strong>
               <div class="temper-bar"><i style="transform:scaleX(${snapshot.iceTempered})"></i></div>
             </div>
             <button id="fan-temper-btn" ${temperPct >= 100 ? 'disabled' : ''} class="mini-pill-btn caption-3 ${temperPct >= 100 ? 'active' : ''}" type="button">
-              ${ICONS.fan}<span>${temperPct >= 100 ? '已凝霜' : '轻扇醒冰'}</span>
+              ${ICONS.fan}<span>${temperPct >= 100 ? this.t('已凝霜') : this.t('轻扇醒冰')}</span>
             </button>
           </div>
         ` : ''}
@@ -1423,13 +1451,13 @@ export class MixologyUI {
     }
 
     if (snapshot.craftStep === 'pour') {
-      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>选冰</span>`;
+      prevBtn.innerHTML = `${ICONS.arrowLeft}<span>${this.t('选冰')}</span>`;
       const hasAnyLiquid = snapshot.totalVol > 0 || snapshot.shakerVol > 0;
       nextBtn.innerHTML = snapshot.vesselMode === 'shaker' && snapshot.shakerVol > 0
-        ? `<span>滤冰入杯 · 去装饰</span>${ICONS.arrowRight}`
+        ? `<span>${this.t('滤冰入杯 · 去装饰')}</span>${ICONS.arrowRight}`
         : hasAnyLiquid
-          ? `<span>下一步 · 装饰</span>${ICONS.arrowRight}`
-          : `<span>请先倒入酒液</span>`;
+          ? `<span>${this.t('下一步 · 装饰')}</span>${ICONS.arrowRight}`
+          : `<span>${this.t('请先倒入酒液')}</span>`;
       nextBtn.disabled = !hasAnyLiquid;
 
       const pouredMap = new Map<string, number>();
@@ -1439,11 +1467,11 @@ export class MixologyUI {
 
       body.innerHTML = `
         <div class="toolbar-row">
-          <div class="seg-switch" role="group" aria-label="调配容器">
-            <button data-vessel-mode="glass" class="caption-3 ${snapshot.vesselMode === 'glass' ? 'active' : ''}" type="button">直调入杯</button>
-            <button data-vessel-mode="shaker" class="caption-3 ${snapshot.vesselMode === 'shaker' ? 'active' : ''}" type="button">雪克壶摇和</button>
+          <div class="seg-switch" role="group" aria-label="${this.t('调配容器')}">
+            <button data-vessel-mode="glass" class="caption-3 ${snapshot.vesselMode === 'glass' ? 'active' : ''}" type="button">${this.t('直调入杯')}</button>
+            <button data-vessel-mode="shaker" class="caption-3 ${snapshot.vesselMode === 'shaker' ? 'active' : ''}" type="button">${this.t('雪克壶摇和')}</button>
           </div>
-          <div class="seg-switch" role="group" aria-label="量杯容积">
+          <div class="seg-switch" role="group" aria-label="${this.t('量杯容积')}">
             ${[5, 15, 30, 45, 60].map((ml) => `<button data-step-ml="${ml}" class="caption-3 mono ${snapshot.pourStepMl === ml ? 'active' : ''}" type="button">${ml}ml</button>`).join('')}
           </div>
         </div>
@@ -1451,29 +1479,29 @@ export class MixologyUI {
         ${snapshot.vesselMode === 'shaker' ? `
           <div class="shake-hold-row">
             <button id="shaker-ice-toggle" class="mini-pill-btn caption-3 ${snapshot.shakerHasIce ? 'active' : ''}" type="button">
-              ${ICONS.ice}<span>${snapshot.shakerHasIce ? '已加冰' : '加冰'}</span>
+              ${ICONS.ice}<span>${snapshot.shakerHasIce ? this.t('已加冰') : this.t('加冰')}</span>
             </button>
             <button id="shake-hold-btn" class="shake-hold-btn caption-3" type="button">
               <i id="shake-progress-fill" class="fill" style="transform:scaleX(${this.shakeProgress / 100})"></i>
-              <span id="shake-hold-label">${snapshot.shakerVol > 0 ? '长按摇晃雪克壶' : '先加入原料'}</span>
+              <span id="shake-hold-label">${snapshot.shakerVol > 0 ? this.t('长按摇晃雪克壶') : this.t('先加入原料')}</span>
             </button>
-            <button id="gyro-toggle-btn" class="mini-pill-btn caption-3 ${this.gyroEnabled ? 'active' : ''}" type="button" title="启用手机晃动摇和">
-              ${ICONS.gyro}<span>${this.gyroEnabled ? '感应中' : '陀螺仪'}</span>
+            <button id="gyro-toggle-btn" class="mini-pill-btn caption-3 ${this.gyroEnabled ? 'active' : ''}" type="button" title="${this.t('启用手机晃动摇和')}">
+              ${ICONS.gyro}<span>${this.gyroEnabled ? this.t('感应中') : this.t('陀螺仪')}</span>
             </button>
           </div>
         ` : snapshot.totalVol > 0 ? `
           <div class="toolbar-row toolbar-end">
-            <button id="quick-stir-btn" class="mini-pill-btn caption-3 ${snapshot.canStir ? '' : 'active'}" type="button" title="用吧勺将杯中现有酒液顺滑调匀">
-              ${ICONS.stir}<span>${snapshot.canStir ? '吧勺调和现有酒液' : '已调匀 · 可继续注酒'}</span>
+            <button id="quick-stir-btn" class="mini-pill-btn caption-3 ${snapshot.canStir ? '' : 'active'}" type="button" title="${this.t('用吧勺将杯中现有酒液顺滑调匀')}">
+              ${ICONS.stir}<span>${snapshot.canStir ? this.t('吧勺调和现有酒液') : this.t('已调匀 · 可继续注酒')}</span>
             </button>
           </div>
         ` : ''}
 
-        <div class="cat-strip" role="tablist" aria-label="原料分类">
-          ${categories.map((cat) => `<button data-category="${cat}" class="caption-4 ${cat === snapshot.activeCategory ? 'active' : ''}" type="button">${CATEGORY_SHORT[cat]}</button>`).join('')}
+        <div class="cat-strip" role="tablist" aria-label="${this.t('原料分类')}">
+          ${categories.map((cat) => `<button data-category="${cat}" class="caption-4 ${cat === snapshot.activeCategory ? 'active' : ''}" type="button">${this.t(CATEGORY_SHORT[cat])}</button>`).join('')}
         </div>
 
-        <div class="h-strip" aria-label="选择酒品原料">
+        <div class="h-strip" aria-label="${this.t('选择酒品原料')}">
           ${this.registry.getIngredientsByCategory(snapshot.activeCategory).map((item) => {
             const pouredMl = pouredMap.get(item.id) ?? 0;
             return `
@@ -1483,9 +1511,9 @@ export class MixologyUI {
                 type="button"
                 style="background-image:${getIngredientAsset(item)}"
               >
-                ${pouredMl > 0 ? `<span class="poured-tag caption-3 mono">+${pouredMl}${item.measure === 'dash' ? '滴' : 'ml'}</span>` : ''}
-                <span class="ing-abv caption-5 mono">${item.measure === 'dash' ? '1滴' : item.abv ? `${item.abv}%` : '0%'}</span>
-                <strong class="title-5">${escapeHtml(item.name.split(' ')[0])}</strong>
+                ${pouredMl > 0 ? `<span class="poured-tag caption-3 mono">+${item.measure === 'dash' ? drops(this.locale, pouredMl, true) : pouredMl + 'ml'}</span>` : ''}
+                <span class="ing-abv caption-5 mono">${item.measure === 'dash' ? drops(this.locale, 1, true) : item.abv ? `${item.abv}%` : '0%'}</span>
+                <strong class="title-5">${escapeHtml(shortName(this.t(item.name)))}</strong>
               </button>
             `;
           }).join('')}
@@ -1495,15 +1523,15 @@ export class MixologyUI {
     }
 
     // Step 04: Garnish & Serve
-    prevBtn.innerHTML = `${ICONS.arrowLeft}<span>调酒</span>`;
-    nextBtn.innerHTML = `${ICONS.camera}<span>亮相拍摄</span>`;
+    prevBtn.innerHTML = `${ICONS.arrowLeft}<span>${this.t('调酒')}</span>`;
+    nextBtn.innerHTML = `${ICONS.camera}<span>${this.t('亮相拍摄')}</span>`;
     nextBtn.disabled = snapshot.totalVol <= 0;
 
     const activeInputId = document.activeElement?.id;
     if (activeInputId === 'creator-name-input' || activeInputId === 'custom-title-input') return;
 
     body.innerHTML = `
-      <div class="h-strip" aria-label="选择装饰与点缀">
+      <div class="h-strip" aria-label="${this.t('选择装饰与点缀')}">
         ${this.registry.getAllGarnishes().map((g) => `
           <button
             class="visual-card chip-wide ${snapshot.garnishes.has(g.id) ? 'active' : ''}"
@@ -1511,13 +1539,13 @@ export class MixologyUI {
             type="button"
             style="background-image:${getGarnishAsset(g.id)}"
           >
-            <strong class="title-5">${escapeHtml(g.name)}</strong>
+            <strong class="title-5">${escapeHtml(this.t(g.name))}</strong>
           </button>
         `).join('')}
       </div>
       <div class="inline-inputs">
-        <input id="custom-title-input" class="caption-4" type="text" maxlength="16" placeholder="酒名（选填）" value="${escapeHtml(snapshot.customTitle)}" />
-        <input id="creator-name-input" class="caption-4" type="text" maxlength="14" placeholder="署名（选填）" value="${escapeHtml(snapshot.creatorName)}" />
+        <input id="custom-title-input" class="caption-4" type="text" maxlength="16" placeholder="${this.t('酒名（选填）')}" value="${escapeHtml(snapshot.customTitle)}" />
+        <input id="creator-name-input" class="caption-4" type="text" maxlength="14" placeholder="${this.t('署名（选填）')}" value="${escapeHtml(snapshot.creatorName)}" />
       </div>
     `;
   }

@@ -1,0 +1,23 @@
+export const notes = {
+  "辣椒油浮在杯口，第一口的主角已经换了人。": ["Chili oil floats on top and steals the first sip.", "水面のラー油がひと口目の主役をさらいます。"],
+  "山葵比酒香早到一步，连隔壁的橄榄都醒了。": ["Wasabi gets there first. Even the olives next door are wide awake.", "お酒より先にわさびが香り、隣のオリーブまで目を覚まします。"],
+  "抹茶把苦韵留得很长，等一等，再尝第二口。": ["Let the bitterness of matcha linger before your next sip.", "抹茶の苦みが長く続きます。次のひと口は少し待って。"],
+  "蛋白托起一层细泡，酸味也跟着圆润了些。": ["Fine egg white foam rounds out the acidity.", "卵白のきめ細かな泡が酸味をまろやかに包みます。"],
+  "烘焙香先到，咖啡的苦韵慢慢收尾。": ["Roasted aromas lead into a slow, bitter coffee finish.", "焙煎の香りのあと、コーヒーの苦みがゆっくりと残ります。"],
+  "咖啡负责叫醒你，辣椒油负责让你不敢再睡。": ["Coffee wakes you up. Chili oil keeps you up.", "コーヒーで目が覚め、ラー油でもう眠れません。"],
+  "山葵走鼻尖，辣椒走舌尖。今晚两位都不肯让座。": ["Wasabi takes the nose, chili the tongue. Neither will budge.", "鼻にはわさび、舌には唐辛子。どちらも譲りません。"],
+  "白兰地的果香还没开口，山葵先向鼻尖打了招呼。": ["Wasabi greets your nose before the fruit in the brandy can speak.", "ブランデーの果実香より先に、わさびが鼻をくすぐります。"],
+  "辣椒油被打散了，歇一会儿，又悄悄浮回杯面。": ["Give it a moment. The chili oil will find its way back to the top.", "散ったラー油が、しばらくするとまた表面に戻ってきます。"],
+  "奶油落在抹茶上，茶的微苦从柔软里透出来。": ["A little matcha bitterness slips through the cream.", "クリームのやわらかさから、抹茶のほろ苦さが顔を出します。"],
+  "杜松子和抹茶在杯里相遇，一半松林，一半茶园。": ["Juniper meets matcha. Half pine forest, half tea garden.", "ジュニパーと抹茶。半分は針葉樹の森、半分は茶畑です。"],
+  "蓝柑橘借了海的颜色，西柚却留下一点苦。": ["Curaçao lends the ocean blue, grapefruit a bitter edge.", "海の青を借りたキュラソーに、グレープフルーツのほろ苦さ。"],
+  "汤力水的微苦散去，杜松子香还留在气泡里。": ["The tonic fades, but juniper lingers in the bubbles.", "トニックの苦みが消えても、泡にはジュニパーが香ります。"],
+  "金巴利留下苦橙香，甜味美思把尾韵拉得很长。": ["Campari brings bitter orange. Sweet vermouth stretches the finish.", "カンパリのビターオレンジに甘いベルモットの長い余韻。"],
+  "青柠先声夺人，橙香一退，龙舌兰才慢慢显出来。": ["Lime speaks first. Tequila emerges as the orange fades.", "まずライム。オレンジが引くとテキーラが現れます。"],
+  "石榴糖浆沉进橙汁里，杯底藏着今天的日出。": ["Grenadine sinks through orange juice. Sunrise is at the bottom.", "オレンジに沈むグレナデン。グラスの底に朝日が昇ります。"],
+  "番茄的鲜味碰上伍斯特酱，早午餐可以开席了。": ["Tomato and Worcestershire? Brunch is served.", "トマトのうまみにウスターソース。ブランチの時間です。"],
+  "蜂蜜把姜的辛辣藏了一会儿，收尾才露出来。": ["Honey hides the ginger heat until the very last moment.", "はちみつに隠れた生姜の辛みが最後に顔を出します。"],
+  "薄荷的凉意贴着可可香，像一颗刚拆开的夹心糖。": ["Cool mint and cocoa, like a freshly unwrapped bonbon.", "ミントの涼しさとカカオ。包みを開けたばかりのボンボンのよう。"],
+  "一抹紫罗兰落在樱桃香上，柠檬把尾韵收得很干净。": ["Violet settles over cherry. Lemon keeps the finish clean.", "チェリーにスミレが重なり、レモンですっきりと締まります。"],
+  "杏仁的暖香托着黑朗姆，青柠在最后亮了一下。": ["Warm almond lifts the dark rum. Lime lights up the finish.", "アーモンドがダークラムを包み、最後にライムが光ります。"]
+} as const;

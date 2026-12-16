@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n';
 export type IngredientCategory = 'spirits' | 'liqueurs' | 'mixers' | 'bitters' | 'dairy' | 'oddities';
 export type MixMode = 'build' | 'stir' | 'shake';
 export type IceType = 'none' | 'cubes' | 'block' | 'sphere' | 'crushed';
@@ -203,6 +204,7 @@ export interface EngineSnapshot {
 }
 
 export interface AnalysisResult {
+  locale?: Locale;
   readonly ticketId: string;
   readonly title: string;
   readonly badgeText: string;

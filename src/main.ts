@@ -1,3 +1,4 @@
+import { translator, type Locale } from './i18n';
 import { MixologyEngine } from './engine/MixologyEngine';
 import { MixologyRegistry } from './registry/MixologyRegistry';
 import { MixologyRenderer3D } from './renderer/MixologyRenderer3D';
@@ -20,8 +21,9 @@ function showScene() {
 function recover(message:string) {
   if(!boot.isConnected) document.body.append(boot);
   boot.classList.remove('ready');
-  boot.innerHTML = '<span></span><button type="button">重新载入</button>';
-  boot.querySelector('span')!.textContent = message;
+  const t = translator(document.documentElement.lang as Locale);
+  boot.innerHTML = `<span></span><button type="button">${t('重新载入')}</button>`;
+  boot.querySelector('span')!.textContent = t(message);
   boot.querySelector('button')!.onclick = ()=>location.reload();
 }
 

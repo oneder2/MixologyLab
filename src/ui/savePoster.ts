@@ -1,3 +1,4 @@
+import { translator, type Locale } from '../i18n';
 import type { PosterOutput } from '../poster/PosterGenerator';
 
 export const saveSheet = `
@@ -14,13 +15,14 @@ export const saveSheet = `
     </div>
   </dialog>`;
 
-export function openSaveSheet(root: HTMLElement, poster: PosterOutput) {
+export function openSaveSheet(root: HTMLElement, poster: PosterOutput, locale: Locale = 'zh-CN') {
+  const t = translator(locale);
   const dialog = root.querySelector<HTMLDialogElement>('#save-dialog')!;
   const image = dialog.querySelector<HTMLImageElement>('#save-image')!;
   const download = dialog.querySelector<HTMLAnchorElement>('#save-file')!;
   const share = dialog.querySelector<HTMLButtonElement>('#save-share')!;
   const hint = dialog.querySelector<HTMLElement>('#save-hint')!;
-  hint.textContent = '长按图片选择保存。若没有菜单，可用系统分享或在浏览器中打开。';
+  hint.textContent = t('长按图片选择保存。若没有菜单，可用系统分享或在浏览器中打开。');
   image.src = poster.dataUrl;
   // Some embedded viewers cannot hand blob URLs to the system image menu.
   // Retain the blob as a download target and inline only the open preview.
@@ -44,7 +46,7 @@ export function openSaveSheet(root: HTMLElement, poster: PosterOutput) {
   share.onclick = async () => {
     try { await navigator.share(data); }
     catch (error) {
-      if ((error as Error).name !== 'AbortError') hint.textContent = '系统分享不可用，请长按原图或下载 PNG。';
+      if ((error as Error).name !== 'AbortError') hint.textContent = t('系统分享不可用，请长按原图或下载 PNG。');
     }
   };
   dialog.onclose = () => {
