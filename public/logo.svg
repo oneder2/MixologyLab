@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="192" height="192" fill="none">
   <title>Mixology Bar</title>
-  <rect width="96" height="96" rx="22" fill="#102923"/>
+  <path d="M22 0H74A22 22 0 0 1 96 22V74A22 22 0 0 1 74 96H22A22 22 0 0 1 0 74V22A22 22 0 0 1 22 0Z" fill="#102923"/>
   <path d="M23 5H73L91 23V73L73 91H23L5 73V23Z" stroke="#DBB678" stroke-width="1.6"/>
   <path d="M48 10C49.5 17 51 19 58 21C51 23 49.5 25 48 32C46.5 25 45 23 38 21C45 19 46.5 17 48 10Z" fill="#F5CC80"/>
   <path d="M16 70V23H22L48 51L74 23H80V70L73 75V33L51 57V71L62 76V79H34V76L45 71V57L23 33V75Z" fill="#FFEBC2"/>

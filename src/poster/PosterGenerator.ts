@@ -191,6 +191,30 @@ function conciseRecipeLine(analysis: AnalysisResult): string {
   return `${abvTag}  ·  ${names.join(' / ')}`;
 }
 
+// Replay the same vector paths at the export scale without loading an image.
+function drawBrandMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const mark = document.querySelector<SVGSymbolElement>('#mixology-mark');
+  if (!mark) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / mark.viewBox.baseVal.width, size / mark.viewBox.baseVal.height);
+  for (const node of mark.querySelectorAll('path')) {
+    const shape = new Path2D(node.getAttribute('d')!);
+    const fill = node.getAttribute('fill');
+    const stroke = node.getAttribute('stroke');
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill(shape);
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = Number(node.getAttribute('stroke-width') ?? 1);
+      ctx.stroke(shape);
+    }
+  }
+  ctx.restore();
+}
+
 export class PosterGenerator {
   static buildRadarSVG(values: FlavorVector, size = 160, dark = true): string {
     const cx = size / 2;
@@ -237,7 +261,6 @@ export class PosterGenerator {
     shareUrl = '',
     predecodedImage?: HTMLImageElement
   ): Promise<PosterOutput> {
-    const logo = await this.decodeImage('/logo.svg');
     const qr = shareUrl ? await import('./recipeQR').then(m=>m.drawRecipeQR(shareUrl,270)).catch(()=>null) : null;
     return new Promise((resolve) => {
       const width = 900;
@@ -259,11 +282,11 @@ export class PosterGenerator {
 
       const finishRender = (img?: HTMLImageElement) => {
         if (theme === 'obsidian') {
-          this.renderVinylCinemaCover(ctx, width, height, palette, analysis, logo, img);
+          this.renderVinylCinemaCover(ctx, width, height, palette, analysis, img);
         } else if (theme === 'receipt') {
-          this.renderGalleryPolaroidPrint(ctx, width, height, palette, analysis, logo, img);
+          this.renderGalleryPolaroidPrint(ctx, width, height, palette, analysis, img);
         } else {
-          this.renderSpeakeasyTicketStub(ctx, width, height, palette, analysis, logo, img, shareUrl);
+          this.renderSpeakeasyTicketStub(ctx, width, height, palette, analysis, img, shareUrl);
         }
 
         if (qr) {
@@ -323,7 +346,6 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
-    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement
   ): void {
     ctx.fillStyle = palette.bg;
@@ -362,7 +384,7 @@ export class PosterGenerator {
     ctx.stroke();
 
     // 1) Bold, ultra-clean Top Brand Masthead (26px — crisp even at 320px preview!)
-    if (logo) ctx.drawImage(logo, 55, 55, 54, 54);
+    drawBrandMark(ctx, 55, 55, 54);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#faf6ef';
@@ -432,7 +454,6 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
-    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement
   ): void {
     ctx.fillStyle = palette.bg;
@@ -500,7 +521,7 @@ export class PosterGenerator {
     ctx.fillStyle = palette.divider;
     ctx.fillRect(leftX, 1430, w - 104, 1.5);
 
-    if (logo) ctx.drawImage(logo, leftX, 1476, 52, 52);
+    drawBrandMark(ctx, leftX, 1476, 52);
 
     ctx.fillStyle = palette.textPrimary;
     ctx.font = '700 26px "Manrope", "PingFang SC", system-ui, sans-serif';
@@ -523,7 +544,6 @@ export class PosterGenerator {
     h: number,
     palette: AdaptivePalette,
     analysis: AnalysisResult,
-    logo: HTMLImageElement | undefined,
     img?: HTMLImageElement,
     _shareUrl = ''
   ): void {
@@ -536,7 +556,7 @@ export class PosterGenerator {
     ctx.stroke();
 
     // Bold Masthead (26px!)
-    if (logo) ctx.drawImage(logo, 52, 50, 52, 52);
+    drawBrandMark(ctx, 52, 50, 52);
     ctx.fillStyle = palette.textPrimary;
     ctx.font = '700 26px "Manrope", "PingFang SC", system-ui, sans-serif';
     ctx.fillText('MIXOLOGY BAR', 116, 85);
